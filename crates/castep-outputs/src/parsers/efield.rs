@@ -6,22 +6,26 @@ use std::io::BufRead;
 use serde::{Deserialize, Serialize};
 
 use crate::error::{ParseError, ParseOptions, ParseOutput};
-use crate::num::{floats_n, parse_f64, parse_i64};
+use crate::num::{floats_n, parse_f64, parse_usize};
 use crate::parsers::header::{parse_frac_coord_row, parse_number_of, HeaderAtomInfo};
 use crate::reader::LineReader;
 use crate::types::ThreeByThreeMatrix;
 
-/// One table of Voigt-notation components tabulated against a frequency column.
+/// One table of Voigt-notation components, one entry per row of the file.
 ///
-/// Column labels follow upstream `castep_outputs`. In the oscillator-strength
-/// block, `freq` holds the mode index and `xx` holds the first numeric column
-/// after it (the frequency in cm^-1 in the CASTEP output); see the crate notes.
+/// Oscillator-strength rows are `<mode index> <freq cm-1> <xx yy zz yz zx xy>`
+/// and fill `n` and `freq`. Permittivity rows are `<freq cm-1> <xx yy zz yz zx xy>`
+/// and leave `n` empty. The permittivity header also labels an `e_r` column, but
+/// the data rows have no such column.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "tsify", derive(tsify_next::Tsify))]
 pub struct EfieldTensor {
-    /// Frequency column: mode index for oscillator strengths, frequency in cm^-1 for permittivity.
+    /// Mode index of each oscillator (1-based). Empty for permittivity tables.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub n: Vec<usize>,
+    /// Frequency in cm^-1.
     pub freq: Vec<f64>,
-    /// `xx` Voigt component.
+    /// `xx` Voigt component (oscillator strengths in (D/A)**2/amu, permittivity dimensionless).
     pub xx: Vec<f64>,
     /// `yy` Voigt component.
     pub yy: Vec<f64>,
@@ -29,8 +33,8 @@ pub struct EfieldTensor {
     pub zz: Vec<f64>,
     /// `yz` Voigt component.
     pub yz: Vec<f64>,
-    /// `xz` Voigt component.
-    pub xz: Vec<f64>,
+    /// `zx` Voigt component.
+    pub zx: Vec<f64>,
     /// `xy` Voigt component.
     pub xy: Vec<f64>,
 }
@@ -57,7 +61,7 @@ pub struct EfieldData {
     /// Atoms of the cell with fractional coordinates and masses.
     #[serde(default, skip_serializing_if = "HeaderAtomInfo::is_empty")]
     pub coords: HeaderAtomInfo,
-    /// Oscillator strength blocks in file order; oscillator strengths are in (D/A)^2/amu.
+    /// Oscillator strength blocks in file order; components are in (D/A)**2/amu.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub oscillator_strengths: Vec<EfieldTensor>,
     /// Permittivity blocks in file order (dimensionless).
@@ -77,6 +81,29 @@ impl Table {
             Table::Oscillator => "Oscillator Strengths",
             Table::Permittivity => "permittivity",
         }
+    }
+}
+
+/// One parsed table row.
+struct Row {
+    n: Option<usize>,
+    freq: f64,
+    comps: [f64; 6],
+}
+
+impl EfieldTensor {
+    fn push(&mut self, row: Row) {
+        if let Some(n) = row.n {
+            self.n.push(n);
+        }
+        let [xx, yy, zz, yz, zx, xy] = row.comps;
+        self.freq.push(row.freq);
+        self.xx.push(xx);
+        self.yy.push(yy);
+        self.zz.push(zz);
+        self.yz.push(yz);
+        self.zx.push(zx);
+        self.xy.push(xy);
     }
 }
 
@@ -121,43 +148,22 @@ fn parse_header<R: BufRead>(
     Ok(())
 }
 
-/// Parse one row: a frequency column followed by six components. Extra trailing
-/// columns are ignored, as upstream does.
-fn push_row(
-    t: &mut EfieldTensor,
-    r: &mut LineReader<impl BufRead>,
-    line_no: usize,
-    text: &str,
-    table: Table,
-) {
-    if text.trim().is_empty() {
-        return;
-    }
+/// Oscillator: `<index> <freq> <6 components>`. Permittivity: `<freq> <6 components>`.
+/// Extra trailing columns are ignored.
+fn parse_row(text: &str, table: Table) -> Option<Row> {
     let mut it = text.split_whitespace();
-    let freq = it.next().and_then(|tok| match table {
-        Table::Oscillator => parse_i64(tok).map(|v| v as f64),
-        Table::Permittivity => parse_f64(tok),
-    });
-    let vals: Option<[f64; 6]> = it
+    let n = match table {
+        Table::Oscillator => Some(parse_usize(it.next()?)?),
+        Table::Permittivity => None,
+    };
+    let freq = parse_f64(it.next()?)?;
+    let comps: [f64; 6] = it
         .take(6)
         .map(parse_f64)
-        .collect::<Option<Vec<f64>>>()
-        .and_then(|v| v.try_into().ok());
-    match (freq, vals) {
-        (Some(freq), Some([xx, yy, zz, yz, xz, xy])) => {
-            t.freq.push(freq);
-            t.xx.push(xx);
-            t.yy.push(yy);
-            t.zz.push(zz);
-            t.yz.push(yz);
-            t.xz.push(xz);
-            t.xy.push(xy);
-        }
-        _ => r.warn_at(
-            line_no,
-            format!("malformed row in {} block skipped", table.name()),
-        ),
-    }
+        .collect::<Option<Vec<f64>>>()?
+        .try_into()
+        .ok()?;
+    Some(Row { n, freq, comps })
 }
 
 /// Read a `BEGIN ...` table block. Returns `None` when no row was parsed.
@@ -167,31 +173,25 @@ fn parse_table<R: BufRead>(
     end: &str,
 ) -> Result<Option<EfieldTensor>, ParseError> {
     let mut tensor = EfieldTensor::default();
-    let mut pending: Option<(usize, String)> = None;
     let mut ended = false;
     while let Some(line) = r.next_line()? {
         if line.contains(end) {
             ended = true;
             break;
         }
-        let text = line.to_owned();
-        let line_no = r.line_number();
-        if let Some((n, prev)) = pending.replace((line_no, text)) {
-            push_row(&mut tensor, r, n, &prev, table);
+        if line.trim().is_empty() {
+            continue;
+        }
+        match parse_row(line, table) {
+            Some(row) => tensor.push(row),
+            None => r.warn(format!("malformed row in {} block skipped", table.name())),
         }
     }
-    if ended {
-        // Upstream `remove_bounds(1, 2)` also drops the last body line before the
-        // END marker. The last row is therefore discarded here too, for parity.
-        pending = None;
-    } else {
+    if !ended {
         r.warn(format!(
             "truncated {} block: END marker not found",
             table.name()
         ));
-    }
-    if let Some((n, prev)) = pending {
-        push_row(&mut tensor, r, n, &prev, table);
     }
     Ok((!tensor.freq.is_empty()).then_some(tensor))
 }

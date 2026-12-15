@@ -1,0 +1,9 @@
+{
+  "name": "castep-outputs-wasm-dev",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "wasm-pack build . --target web --out-dir pkg --release && node scripts/assemble.mjs",
+    "test": "node --test tests/wasm.test.mjs"
+  }
+}

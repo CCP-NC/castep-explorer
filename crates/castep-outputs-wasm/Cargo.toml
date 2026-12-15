@@ -1,0 +1,23 @@
+[package]
+name = "castep-outputs-wasm"
+description = "WebAssembly / TypeScript bindings for castep-outputs"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+authors.workspace = true
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+castep-outputs = { workspace = true, features = ["tsify"] }
+wasm-bindgen = "0.2"
+serde-wasm-bindgen = "0.6"
+js-sys = "0.3"
+serde.workspace = true
+tsify-next = { version = "0.5", default-features = false, features = ["js"] }
+
+[package.metadata.wasm-pack.profile.release]
+wasm-opt = ["-Os", "--enable-bulk-memory", "--enable-nontrapping-float-to-int"]

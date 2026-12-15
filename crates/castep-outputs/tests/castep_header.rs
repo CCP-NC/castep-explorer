@@ -95,7 +95,7 @@ fn truncated_build_banner_warns_not_panics() {
     let text = " Compiled for  GNU 12.2.1 on 14-04-2023 15:14:41\n from code version 2c6c6d262\n";
     let out = parse_castep_str(text, &ParseOptions::default()).unwrap();
     assert!(out.warnings.iter().any(|w| w.severity == Severity::Warning));
-    assert!(out.data[0].header.build_info.is_none());
+    assert!(out.data.iter().all(|run| run.header.build_info.is_none()));
 }
 
 #[test]

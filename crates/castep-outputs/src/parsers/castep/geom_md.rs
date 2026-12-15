@@ -166,6 +166,10 @@ pub struct GeomMdSections {
     /// One entry per MD step, each run-shaped.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub md: Vec<CastepRun>,
+    /// Atom positions of an MD or geometry step. Upstream stores the step's
+    /// `Fractional coordinates` under `positions` (not `initial_positions`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub positions: Option<Vec<AtomEntry<super::cell::InitialPosition>>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub time: Option<f64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -457,7 +461,9 @@ fn parse_step<R: BufRead>(r: &mut LineReader<R>, block: &Block) -> Result<Castep
     for w in out.warnings {
         r.warn_at(block.line_no(w.line.unwrap_or(1)), w.message);
     }
-    Ok(out.data.into_iter().next().unwrap_or_default())
+    let mut step = out.data.into_iter().next().unwrap_or_default();
+    step.geom_md.positions = step.cell.initial_positions.take();
+    Ok(step)
 }
 
 /// `*  <word>  *` banner (`([a-zA-Z ]*)<word>` between star borders), case-insensitive.

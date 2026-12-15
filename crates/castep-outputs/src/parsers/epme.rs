@@ -10,10 +10,17 @@ use crate::num::{is_overflow, parse_f64, parse_usize};
 use crate::reader::LineReader;
 use crate::types::{Complex, ThreeVector};
 
-/// Number of whitespace-separated columns in a data row.
-const ROW_COLUMNS: usize = 13;
+/// Number of whitespace-separated columns in a data row:
+/// `Ph index, Band_i, Band_f, ph_freq, E_i, E_f`, three velocity components for each
+/// band, then the real and imaginary parts of the matrix element.
+const ROW_COLUMNS: usize = 14;
 
 /// One electron-phonon matrix element row of a `.epme` file.
+///
+/// Columns are read as labelled in the file header. Upstream `castep_outputs` mis-slices
+/// the same columns (it takes `data[3:5]` as `e_i`/`e_f`, `data[5:8]` and `data[8:11]` as
+/// the velocities and `data[11:13]` as the matrix element), so its output is shifted by
+/// one column. This port intentionally differs from that.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "tsify", derive(tsify_next::Tsify))]
 pub struct EpmeEntry {
@@ -27,17 +34,16 @@ pub struct EpmeEntry {
     pub band_i: usize,
     /// Final band index (1-based).
     pub band_f: usize,
-    /// Fourth column of the row, which upstream reads as the initial energy in Hartree.
-    /// The file header labels this column `ph_freq`.
+    /// Phonon frequency (`ph_freq`) in atomic units.
+    pub ph_freq: f64,
+    /// Initial band energy (`E_i`) in Hartree.
     pub e_i: f64,
-    /// Fifth column of the row, which upstream reads as the final energy in Hartree.
-    /// The file header labels this column `E_i`.
+    /// Final band energy (`E_f`) in Hartree.
     pub e_f: f64,
-    /// Columns 6-8 and 9-11 of the row, as read by upstream (atomic units). The file
-    /// header labels these `E_f` and the two band velocities.
+    /// Velocities of band 1 and band 2 in atomic units, each a Cartesian three-vector.
     pub velocity: [ThreeVector; 2],
-    /// Columns 12 and 13 of the row, the real and imaginary parts of the
-    /// electron-phonon matrix element (atomic units).
+    /// Electron-phonon matrix element in atomic units, from the last two columns
+    /// (real and imaginary parts).
     pub e_p_matrix: Complex,
 }
 
@@ -148,8 +154,8 @@ fn parse_kpoint_pair(line: &str) -> Option<(ThreeVector, ThreeVector)> {
     Some(([a, b, c], [d, e, f]))
 }
 
-/// One data row: `ph band_i band_f E_i E_f vx vy vz vx vy vz Re Im`.
-/// Columns after the thirteenth are ignored, as upstream does.
+/// One data row: `ph band_i band_f ph_freq E_i E_f vx vy vz vx vy vz Re Im`.
+/// Columns after the fourteenth are ignored.
 fn parse_row(line: &str, kpt_i: ThreeVector, kpt_f: ThreeVector) -> Result<EpmeEntry, String> {
     let toks: Vec<&str> = line.split_whitespace().collect();
     let Some(cols) = toks.get(..ROW_COLUMNS) else {
@@ -164,7 +170,7 @@ fn parse_row(line: &str, kpt_i: ThreeVector, kpt_f: ThreeVector) -> Result<EpmeE
     let Ok(cols) = <[&str; ROW_COLUMNS]>::try_from(cols) else {
         return Err("malformed EPME row; skipped".to_owned());
     };
-    let [ph, bi, bf, ei, ef, v1x, v1y, v1z, v2x, v2y, v2z, re, im] = cols;
+    let [ph, bi, bf, freq, ei, ef, v1x, v1y, v1z, v2x, v2y, v2z, re, im] = cols;
     let entry = (|| {
         Some(EpmeEntry {
             kpt_i,
@@ -172,6 +178,7 @@ fn parse_row(line: &str, kpt_i: ThreeVector, kpt_f: ThreeVector) -> Result<EpmeE
             ph_index: parse_usize(ph)?,
             band_i: parse_usize(bi)?,
             band_f: parse_usize(bf)?,
+            ph_freq: parse_f64(freq)?,
             e_i: parse_f64(ei)?,
             e_f: parse_f64(ef)?,
             velocity: [

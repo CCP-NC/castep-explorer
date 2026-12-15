@@ -216,6 +216,7 @@ pub fn parse_castep_reader<R: BufRead>(
         if let Some(mem) = run.geom_md.memory_estimate_override.take() {
             run.header.memory_estimate = mem;
         }
+        run.geom_md.take_snapshot_inputs(&mut run.scf, &run.cell);
     }
     if run != CastepRun::default() {
         runs.push(run);

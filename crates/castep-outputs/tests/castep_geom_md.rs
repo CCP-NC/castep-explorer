@@ -466,6 +466,85 @@ const BFGS_ITERATIONS: &str = r##"
  Finished BFGS
 "##;
 
+const BFGS_SNAPSHOT: &str = r##"
+------------------------------------------------------------------------ <-- SCF
+SCF loop      Energy           Fermi           Energy gain       Timer   <-- SCF
+                               energy          per atom          (sec)   <-- SCF
+------------------------------------------------------------------------ <-- SCF
+Initial  -8.43823694E+002  0.00000000E+000                         2.77  <-- SCF
+      1  -8.55962165E+002  6.11993396E+000   1.51730885E+000       3.54  <-- SCF
+      2  -8.55990255E+002  6.11946292E+000   3.51127330E-003       4.50  <-- SCF
+------------------------------------------------------------------------ <-- SCF
+
+                           -------------------------------
+                                      Unit Cell
+                           -------------------------------
+        Real Lattice(A)              Reciprocal Lattice(1/A)
+     4.6386363     0.0000000     0.0000000        1.354532869   0.000000000   0.000000000
+     0.0000000     4.6386363     0.0000000        0.000000000   1.354532869   0.000000000
+     0.0000000     0.0000000     4.6386363        0.000000000   0.000000000   1.354532869
+
+                Current cell volume =            99.764 A**3
+                            density =             8.748104 amu/A**3
+                                    =            14.526569 g/cm^3
+
+
+
+
+                           -------------------------------
+                                     Cell Contents
+                           -------------------------------
+
+            xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
+            x  Element         Atom        Fractional coordinates of atoms  x
+            x                 Number           u          v          w      x
+            x---------------------------------------------------------------x
+            x  Si                1        -0.000000  -0.000000  -0.000000   x
+            x  Si                2         0.250000   0.250000   0.250000   x
+            xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
+
+ BFGS: finished iteration     0 with enthalpy= -2.29374356E+003 eV
+
+================================================================================
+ Starting BFGS iteration          1 ...
+================================================================================
+
+ +------------+-------------+-------------+-----------------+ <-- min BFGS
+ |    Step    |   lambda    |   F.delta'  |    enthalpy     | <-- min BFGS
+ +------------+-------------+-------------+-----------------+ <-- min BFGS
+ |  previous  |    0.000000 |    0.306114 |    -2293.743561 | <-- min BFGS
+ +------------+-------------+-------------+-----------------+ <-- min BFGS
+
+--------------------------------------------------------------------------------
+ BFGS: starting iteration         1 with trial guess (lambda=  1.000000)
+--------------------------------------------------------------------------------
+
+                           -------------------------------
+                                      Unit Cell
+                           -------------------------------
+        Real Lattice(A)              Reciprocal Lattice(1/A)
+     4.6000000     0.0000000     0.0000000        1.365217391   0.000000000   0.000000000
+     0.0000000     4.6000000     0.0000000        0.000000000   1.365217391   0.000000000
+     0.0000000     0.0000000     4.6000000        0.000000000   0.000000000   1.365217391
+
+                Current cell volume =            97.336 A**3
+                            density =             8.748104 amu/A**3
+                                    =            14.526569 g/cm^3
+
+
+
+
+ BFGS: finished iteration     1 with enthalpy= -2.29375785E+003 eV
+================================================================================
+
+ Starting BFGS iteration          2 ...
+================================================================================
+ BFGS: finished iteration     2 with enthalpy= -2.29380000E+003 eV
+================================================================================
+
+ Finished BFGS
+"##;
+
 fn parse_one(text: &str) -> CastepRun {
     let out = parse_castep_str(text, &ParseOptions::default()).expect("parse");
     assert_no_warnings_for_geom(&out.warnings);
@@ -762,6 +841,49 @@ fn bfgs_iterations_and_snapshot() {
             .map(|g| g.trial.clone()),
         Some(vec![0.5])
     );
+}
+
+#[test]
+fn bfgs_snapshot_takes_run_level_inputs() {
+    let opts = ParseOptions {
+        filters: Some(CastepFilters::FULL),
+        ..Default::default()
+    };
+    let out = parse_castep_str(BFGS_SNAPSHOT, &opts).expect("parse");
+    assert_no_warnings_for_geom(&out.warnings);
+    let run = out.data.into_iter().next().expect("one run");
+    assert!(run.scf.scf.is_empty());
+    assert_eq!(
+        run.cell.initial_cell.as_ref().map(|c| c.volume),
+        Some(Some(99.764))
+    );
+    let opt = run.geom_md.geom_opt.as_ref().expect("geom_opt");
+    assert_eq!(opt.iterations.len(), 3);
+
+    let snapshot = &opt.iterations[0];
+    assert_eq!(snapshot.scf.scf.len(), 1);
+    assert_eq!(snapshot.scf.scf[0].len(), 3);
+    assert_eq!(snapshot.geom_md.enthalpy, [-2293.74356]);
+    assert_eq!(
+        snapshot.geom_md.cell.as_ref().map(|c| c.real_lattice[0]),
+        Some([4.6386363, 0.0, 0.0])
+    );
+    assert_eq!(
+        to_value(&snapshot.geom_md.positions),
+        json!([
+            {"species": "Si", "index": 1, "value": [0.0, 0.0, 0.0]},
+            {"species": "Si", "index": 2, "value": [0.25, 0.25, 0.25]}
+        ])
+    );
+
+    let step = &opt.iterations[1];
+    assert!(step.scf.scf.is_empty());
+    assert_eq!(
+        step.geom_md.cell.as_ref().map(|c| c.real_lattice[0]),
+        Some([4.6, 0.0, 0.0])
+    );
+    assert_eq!(step.geom_md.minimisation.len(), 1);
+    assert!(opt.iterations[2].geom_md.cell.is_none());
 }
 
 #[allow(clippy::approx_constant)]

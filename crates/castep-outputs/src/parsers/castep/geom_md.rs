@@ -10,6 +10,9 @@ use std::io::{BufRead, Cursor as IoCursor};
 use serde::{Deserialize, Serialize};
 
 use super::block::{Block, Cursor};
+use super::cell::CellInfo;
+use super::cell::CellSections;
+use super::scf::ScfSections;
 use super::util::{
     find_atom_vec3, floats_in, is_blank, is_border, is_species_token, normalise_key,
     normalise_string, numbers_in,
@@ -98,28 +101,12 @@ pub struct DelocalisedInternal {
     pub num_primitive_internals: Option<usize>,
 }
 
-/// Cell block as printed in the final configuration (also used per MD / geom step).
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
-#[cfg_attr(feature = "tsify", derive(tsify_next::Tsify))]
-pub struct UnitCell {
-    pub real_lattice: Vec<ThreeVector>,
-    pub recip_lattice: Vec<ThreeVector>,
-    pub lattice_parameters: Vec<f64>,
-    pub cell_angles: Vec<f64>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub volume: Option<f64>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub density_amu: Option<f64>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub density_g: Option<f64>,
-}
-
 /// Final configuration reported at the end of a geometry optimisation.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "tsify", derive(tsify_next::Tsify))]
 pub struct FinalConfig {
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub cell: Option<UnitCell>,
+    pub cell: Option<CellInfo>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub atoms: Option<Vec<AtomEntry<ThreeVector>>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -163,6 +150,10 @@ pub struct GeomMdSections {
     #[serde(skip)]
     pub(super) memory_estimate_override:
         Option<Vec<std::collections::BTreeMap<String, super::header::MemoryEst>>>,
+    /// Set when the geometry-optimisation snapshot was created; see
+    /// [`GeomMdSections::take_snapshot_inputs`].
+    #[serde(skip)]
+    snapshot_pending: bool,
     /// One entry per MD step, each run-shaped.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub md: Vec<CastepRun>,
@@ -170,6 +161,10 @@ pub struct GeomMdSections {
     /// `Fractional coordinates` under `positions` (not `initial_positions`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub positions: Option<Vec<AtomEntry<super::cell::InitialPosition>>>,
+    /// Unit cell of an MD or geometry step. Upstream stores the step's `initial_cell`
+    /// under `cell`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cell: Option<CellInfo>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub time: Option<f64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -338,6 +333,7 @@ impl GeomMdSections {
                         },
                         ..Default::default()
                     });
+                    self.snapshot_pending = true;
                 }
                 let step = parse_step(r, &block)?;
                 opt.iterations.push(step);
@@ -431,6 +427,27 @@ impl GeomMdSections {
         Ok(false)
     }
 
+    /// Completes the geometry-optimisation snapshot (iteration 0) with the run-level data
+    /// that precedes the optimisation. Upstream moves `scf` out of the run, and copies
+    /// `initial_cell` (as `cell`) and `initial_positions` (as `positions`), which the run
+    /// keeps. Called by the run loop after each line; a no-op unless a snapshot was just
+    /// created.
+    pub(super) fn take_snapshot_inputs(&mut self, scf: &mut ScfSections, cell: &CellSections) {
+        if !std::mem::take(&mut self.snapshot_pending) {
+            return;
+        }
+        let Some(first) = self
+            .geom_opt
+            .as_mut()
+            .and_then(|opt| opt.iterations.first_mut())
+        else {
+            return;
+        };
+        first.scf.scf = std::mem::take(&mut scf.scf);
+        first.geom_md.cell = cell.initial_cell.clone();
+        first.geom_md.positions = cell.initial_positions.clone();
+    }
+
     fn set_md_value(&mut self, key: &str, value: f64) {
         let slot = match key {
             "time" => &mut self.time,
@@ -463,6 +480,7 @@ fn parse_step<R: BufRead>(r: &mut LineReader<R>, block: &Block) -> Result<Castep
     }
     let mut step = out.data.into_iter().next().unwrap_or_default();
     step.geom_md.positions = step.cell.initial_positions.take();
+    step.geom_md.cell = step.cell.initial_cell.take();
     Ok(step)
 }
 
@@ -852,8 +870,8 @@ fn collect_until<'a>(
     (out, false)
 }
 
-fn unit_cell(lines: &[&str]) -> UnitCell {
-    let mut cell = UnitCell::default();
+fn unit_cell(lines: &[&str]) -> CellInfo {
+    let mut cell = CellInfo::default();
     let mut props = Vec::new();
     for line in lines {
         let nums = floats_in(line);

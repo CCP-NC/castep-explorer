@@ -764,6 +764,7 @@ fn bfgs_iterations_and_snapshot() {
     );
 }
 
+#[allow(clippy::approx_constant)]
 #[test]
 fn deloc_info_and_constraints() {
     let run = parse_one(DELOC_INFO);

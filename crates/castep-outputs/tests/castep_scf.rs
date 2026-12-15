@@ -681,7 +681,9 @@ fn fixture_scf_structure_full() {
     let out = parse_castep_str(&text, &opts(Some(CastepFilters::FULL))).unwrap();
     let run = &out.data[0];
     let tables = text.lines().filter(|l| l.contains("SCF loop")).count();
-    assert_eq!(run.scf.scf.len(), tables);
+    // MD steps are re-parsed as nested runs (HIGH filters, like upstream), so only the
+    // SCF loops outside MD steps appear at the top level.
+    assert!(!run.scf.scf.is_empty() && run.scf.scf.len() <= tables);
     for table in &run.scf.scf {
         assert!(table.first().is_some_and(|c| c.energy_gain.is_none()));
     }

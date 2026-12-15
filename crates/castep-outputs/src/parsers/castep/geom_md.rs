@@ -158,6 +158,11 @@ pub struct GeomOpt {
 #[serde(default)]
 #[cfg_attr(feature = "tsify", derive(tsify_next::Tsify))]
 pub struct GeomMdSections {
+    /// Set when an MD step carried a memory estimate; the run loop moves it into
+    /// [`HeaderSections::memory_estimate`](super::header::HeaderSections).
+    #[serde(skip)]
+    pub(super) memory_estimate_override:
+        Option<Vec<std::collections::BTreeMap<String, super::header::MemoryEst>>>,
     /// One entry per MD step, each run-shaped.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub md: Vec<CastepRun>,
@@ -273,7 +278,13 @@ impl GeomMdSections {
                 return Ok(true);
             };
             if ctx.wants(CastepFilters::MD) {
-                let step = parse_step(r, &block)?;
+                let mut step = parse_step(r, &block)?;
+                if !step.header.memory_estimate.is_empty() {
+                    // Upstream replaces (not appends to) the run's memory estimate with the
+                    // one found inside the MD step.
+                    self.memory_estimate_override =
+                        Some(std::mem::take(&mut step.header.memory_estimate));
+                }
                 self.md.push(step);
             }
             return Ok(true);

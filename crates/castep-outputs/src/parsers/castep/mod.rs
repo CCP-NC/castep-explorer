@@ -209,6 +209,9 @@ pub fn parse_castep_reader<R: BufRead>(
             || run.geom_md.handle(&line, &mut r, &ctx)?
             || run.properties.handle(&line, &mut r, &ctx)?
             || run.spectra.handle(&line, &mut r, &ctx)?;
+        if let Some(mem) = run.geom_md.memory_estimate_override.take() {
+            run.header.memory_estimate = mem;
+        }
     }
     if run != CastepRun::default() {
         runs.push(run);

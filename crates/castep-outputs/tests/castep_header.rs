@@ -63,21 +63,20 @@ fn golden_parity_pp_md() {
     check_fixture("pp-md.castep", "pp-md", &[]);
 }
 
-/// Upstream's MD sub-parse (geom_md, `curr_run["memory_estimate"] = ...`) replaces the
-/// header's list with the MD table, so the golden holds only that table. The header
-/// module itself yields both tables; that overwrite is checked by the integrator.
+/// Upstream's MD sub-parse replaces the run's `memory_estimate` list with the MD step's
+/// table (the run loop in `mod.rs` applies `GeomMdSections::memory_estimate_override`),
+/// so the golden holds only the MD table.
 #[test]
 fn golden_parity_si8_md() {
-    check_fixture("si8-md.castep", "si8-md", &["memory_estimate"]);
+    check_fixture("si8-md.castep", "si8-md", &[]);
 }
 
 #[test]
-fn si8_first_memory_table_is_kept_by_header() {
+fn si8_md_step_memory_table_replaces_setup_table() {
     let out = parse_castep_bytes(&input("si8-md.castep"), &ParseOptions::default()).unwrap();
     let tables = &out.data[0].header.memory_estimate;
-    assert_eq!(tables.len(), 2);
-    assert_eq!(tables[0]["model_and_support_data"].memory, 12.3);
-    assert_eq!(tables[1]["model_and_support_data"].memory, 22.9);
+    assert_eq!(tables.len(), 1);
+    assert_eq!(tables[0]["model_and_support_data"].memory, 22.9);
 }
 
 #[test]

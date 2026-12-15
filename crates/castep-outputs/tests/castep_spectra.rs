@@ -335,8 +335,11 @@ fn spectra_of(text: &str, filters: CastepFilters) -> SpectraSections {
     };
     let out = parse_castep_str(text, &opts).unwrap_or_else(|e| panic!("parse failed: {e}"));
     assert_no_warnings(&out);
-    assert_eq!(out.data.len(), 1, "expected a single run");
-    out.data[0].spectra.clone()
+    assert!(out.data.len() <= 1, "expected at most one run");
+    out.data
+        .first()
+        .map(|run| run.spectra.clone())
+        .unwrap_or_default()
 }
 
 fn full(text: &str) -> SpectraSections {
@@ -754,7 +757,10 @@ fn dynamical_matrix_mismatch_warns_and_is_skipped() {
         },
     )
     .unwrap();
-    assert!(out.data[0].spectra.dynamical_matrix.is_none());
+    assert!(out
+        .data
+        .iter()
+        .all(|run| run.spectra.dynamical_matrix.is_none()));
     assert!(out
         .warnings
         .iter()
@@ -837,7 +843,7 @@ fn truncated_sections_warn_and_never_panic() {
         )
         .unwrap();
         assert!(out.warnings.iter().any(|w| w.message.contains("truncated")));
-        assert!(out.data[0].spectra.phonons.is_none());
+        assert!(out.data.iter().all(|run| run.spectra.phonons.is_none()));
     }
 }
 

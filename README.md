@@ -26,6 +26,22 @@ through WebAssembly.
 The core crate's optional `tsify` feature (enabled only by the WASM crate) generates TypeScript
 definitions for the data types.
 
+## Supported formats (23)
+
+| Extension | JS export | Notes |
+|---|---|---|
+| `.castep` | `parseCastep` | multi-run; `filters` option (`LOW`/`MEDIUM`/`HIGH`/`FULL`/`TESTING` or e.g. `"CELL \| POSITION"`) |
+| `.cell` `.param` | `parseCell` `parseParam` | typed blocks + open key/value map |
+| `.geom` `.md` | `parseMdGeom`, `MdGeomReader` | lazy frame iterator (`MdGeomIter` in Rust) |
+| `.bands` `.phonon` `.phonon_dos` `.efield` `.tddft` `.ts` `.hug` `.xrd_sf` `.elastic` `.magres` `.epme` `.err` | `parseBands` `parsePhonon` `parsePhononDos` `parseEfield` `parseTddft` `parseTs` `parseHug` `parseXrdSf` `parseElastic` `parseMagres` `parseEpme` `parseErr` | |
+| `.den_fmt` `.pot_fmt` `.elf_fmt` `.chdiff_fmt` | `parseDenFmt` `parsePotFmt` `parseElfFmt` `parseChdiffFmt` | flat grids, `Float64Array` in JS |
+| `.cst_esp` `.epme_bin` | `parseCstEsp` `parseEpmeBin` | Fortran unformatted binary |
+| any | `parseAuto(filename, input)` | dispatch on extension |
+
+Where this port deliberately differs from upstream (schema normalisation, upstream defects not
+reproduced) see [`docs/UPSTREAM_DIFFERENCES.md`](docs/UPSTREAM_DIFFERENCES.md). The recipe for
+adding or reviewing a parser is in [`docs/PORTING_GUIDE.md`](docs/PORTING_GUIDE.md).
+
 ## Design rules
 
 * Every format returns a strongly typed struct inside `ParseOutput<T> { data, warnings }`.

@@ -359,10 +359,19 @@ pub fn assert_runs_subset(actual: &Value, expected: &Value, keys: &[&str]) {
                 (Some(av), Some(ev)) => diff(av, ev, &format!("$[{i}].{key}"), &mut problems),
                 (None, None) => {}
                 (Some(av), None) if av.is_null() => {}
-                (Some(av), None) => problems.push(format!("$[{i}].{key}: unexpected in actual: {}", short(av))),
-                (None, Some(ev)) => problems.push(format!("$[{i}].{key}: missing in actual (expected {})", short(ev))),
+                (Some(av), None) => {
+                    problems.push(format!("$[{i}].{key}: unexpected in actual: {}", short(av)))
+                }
+                (None, Some(ev)) => problems.push(format!(
+                    "$[{i}].{key}: missing in actual (expected {})",
+                    short(ev)
+                )),
             }
         }
     }
-    assert!(problems.is_empty(), "JSON mismatch:\n  {}", problems.join("\n  "));
+    assert!(
+        problems.is_empty(),
+        "JSON mismatch:\n  {}",
+        problems.join("\n  ")
+    );
 }

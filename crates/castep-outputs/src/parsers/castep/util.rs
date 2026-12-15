@@ -122,16 +122,25 @@ pub fn is_border(line: &str, fill: char) -> bool {
 /// Species label with optional `:tag` and `[label]` as printed by CASTEP, e.g. `Si`, `N:Tag`.
 pub fn is_species_token(tok: &str) -> bool {
     let mut chars = tok.chars();
-    let Some(first) = chars.next() else { return false };
+    let Some(first) = chars.next() else {
+        return false;
+    };
     if !first.is_ascii_uppercase() {
         return false;
     }
-    let head: String = tok.chars().skip(1).take_while(|c| c.is_ascii_lowercase()).collect();
+    let head: String = tok
+        .chars()
+        .skip(1)
+        .take_while(|c| c.is_ascii_lowercase())
+        .collect();
     if head.len() > 2 {
         return false;
     }
     let rest = &tok[1 + head.len()..];
-    rest.is_empty() || (rest.starts_with(':') && rest.len() > 1 && rest[1..].chars().all(|c| c.is_alphanumeric() || c == '_'))
+    rest.is_empty()
+        || (rest.starts_with(':')
+            && rest.len() > 1
+            && rest[1..].chars().all(|c| c.is_alphanumeric() || c == '_'))
 }
 
 /// Find `<species> <index> <x> <y> <z>` anywhere in the line's whitespace tokens
@@ -155,7 +164,10 @@ mod tests {
     #[test]
     fn numbers() {
         assert_eq!(numbers_in("Hello 13, my name is 3.142"), ["13", "3.142"]);
-        assert_eq!(numbers_in("E = -1.5E-03 eV 2.e+10 .5 7."), ["-1.5E-03", "2.e+10", ".5", "7."]);
+        assert_eq!(
+            numbers_in("E = -1.5E-03 eV 2.e+10 .5 7."),
+            ["-1.5E-03", "2.e+10", ".5", "7."]
+        );
         assert_eq!(numbers_in("v1.2.3"), ["1.2", ".3"]);
         assert_eq!(numbers_in("1.0d0"), ["1.0", "0"]);
         assert_eq!(numbers_in("no numbers *** ."), Vec::<&str>::new());

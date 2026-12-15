@@ -152,7 +152,6 @@ impl CastepFilters {
     }
 }
 
-
 /// Shared, read-only context for section handlers.
 #[derive(Debug, Clone, Copy)]
 pub struct Ctx {
@@ -199,14 +198,9 @@ pub fn parse_castep_reader<R: BufRead>(
     let mut touched = false;
     let mut line = String::new();
 
-    loop {
-        match r.next_line()? {
-            Some(l) => {
-                line.clear();
-                line.push_str(l);
-            }
-            None => break,
-        }
+    while let Some(l) = r.next_line()? {
+        line.clear();
+        line.push_str(l);
         if header::starts_run(&line) {
             if touched {
                 runs.push(std::mem::take(&mut run));

@@ -81,6 +81,48 @@ text_export!(
     castep_outputs::parsers::err::parse_err_bytes,
     "ParseOutput<ErrData>"
 );
+text_export!(
+    "parseBands",
+    parse_bands,
+    castep_outputs::parsers::bands::parse_bands_bytes,
+    "ParseOutput<BandsData>"
+);
+text_export!(
+    "parseCastep",
+    parse_castep,
+    castep_outputs::parsers::castep::parse_castep_bytes,
+    "ParseOutput<CastepRun[]>"
+);
+text_export!(
+    "parseCell",
+    parse_cell,
+    castep_outputs::parsers::cell_param::parse_cell_bytes,
+    "ParseOutput<CellData>"
+);
+text_export!(
+    "parseParam",
+    parse_param,
+    castep_outputs::parsers::cell_param::parse_param_bytes,
+    "ParseOutput<ParamData>"
+);
+text_export!(
+    "parseMdGeom",
+    parse_md_geom,
+    castep_outputs::parsers::md_geom::parse_md_geom_bytes,
+    "ParseOutput<MdGeomFrame[]>"
+);
+text_export!(
+    "parsePhonon",
+    parse_phonon,
+    castep_outputs::parsers::phonon::parse_phonon_bytes,
+    "ParseOutput<PhononData>"
+);
+text_export!(
+    "parsePhononDos",
+    parse_phonon_dos,
+    castep_outputs::parsers::phonon_dos::parse_phonon_dos_bytes,
+    "ParseOutput<PhononDosData>"
+);
 
 /// Parse a file, choosing the format from `filename`'s extension.
 #[wasm_bindgen(
@@ -95,4 +137,64 @@ pub fn parse_auto(
     let input = Input::from_js(&input)?;
     let options = options_from_js(options)?;
     to_js(parse_auto_bytes(filename, input.as_bytes(), &options))
+}
+
+/// Lazy, frame-by-frame reader for `.md` / `.geom` files.
+///
+/// ```js
+/// const reader = new MdGeomReader(bytes);
+/// for (const frame of reader) { ... }   // or reader.nextFrame() until undefined
+/// ```
+#[wasm_bindgen(js_name = "MdGeomReader")]
+pub struct MdGeomReader {
+    iter: castep_outputs::parsers::md_geom::MdGeomIter<std::io::Cursor<Vec<u8>>>,
+}
+
+#[wasm_bindgen(js_class = "MdGeomReader")]
+impl MdGeomReader {
+    /// Reads the (optional) header; frames are parsed on demand.
+    #[wasm_bindgen(constructor)]
+    pub fn new(input: JsInput) -> Result<MdGeomReader, JsError> {
+        let bytes = match Input::from_js(&input)? {
+            Input::Text(s) => s.into_bytes(),
+            Input::Bytes(b) => b,
+        };
+        let iter = castep_outputs::parsers::md_geom::MdGeomIter::new(std::io::Cursor::new(bytes))
+            .map_err(|e| JsError::new(&e.to_string()))?;
+        Ok(MdGeomReader { iter })
+    }
+
+    /// Free-text header of the file, if it had one.
+    #[wasm_bindgen(getter)]
+    pub fn header(&self) -> Option<String> {
+        self.iter.header().map(str::to_owned)
+    }
+
+    /// Next frame, or `undefined` once the file is exhausted. Throws on a fatal parse error.
+    #[wasm_bindgen(
+        js_name = "nextFrame",
+        unchecked_return_type = "MdGeomFrame | undefined"
+    )]
+    pub fn next_frame(&mut self) -> Result<JsValue, JsError> {
+        match self.iter.next() {
+            None => Ok(JsValue::UNDEFINED),
+            Some(Err(e)) => Err(JsError::new(&e.to_string())),
+            Some(Ok(frame)) => {
+                let ser = serde_wasm_bindgen::Serializer::new().serialize_maps_as_objects(true);
+                frame
+                    .serialize(&ser)
+                    .map_err(|e| JsError::new(&format!("serialisation failed: {e}")))
+            }
+        }
+    }
+
+    /// Diagnostics gathered so far (drains them).
+    #[wasm_bindgen(js_name = "takeWarnings", unchecked_return_type = "Diagnostic[]")]
+    pub fn take_warnings(&mut self) -> Result<JsValue, JsError> {
+        let ser = serde_wasm_bindgen::Serializer::new().serialize_maps_as_objects(true);
+        self.iter
+            .take_warnings()
+            .serialize(&ser)
+            .map_err(|e| JsError::new(&format!("serialisation failed: {e}")))
+    }
 }

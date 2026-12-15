@@ -32,3 +32,13 @@ pub mod cell_param;
 pub mod md_geom;
 pub mod phonon;
 pub mod phonon_dos;
+
+pub mod efield;
+pub mod elastic;
+pub mod epme;
+pub mod fmt_grid;
+pub mod hug;
+pub mod magres;
+pub mod tddft;
+pub mod ts;
+pub mod xrd_sf;

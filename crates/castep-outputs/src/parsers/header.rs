@@ -92,7 +92,10 @@ mod tests {
 
     #[test]
     fn frac_rows() {
-        let r = parse_frac_coord_row("     2     0.250000    0.250000    0.250000   N:Tag    14.006740").unwrap();
+        let r = parse_frac_coord_row(
+            "     2     0.250000    0.250000    0.250000   N:Tag    14.006740",
+        )
+        .unwrap();
         assert_eq!(r.index, 2);
         assert_eq!(r.spec, "N:Tag");
         assert_eq!(r.mass, 14.00674);
@@ -102,7 +105,10 @@ mod tests {
 
     #[test]
     fn number_of() {
-        assert_eq!(parse_number_of(" Number of ions         2"), Some(("ions".into(), 2)));
+        assert_eq!(
+            parse_number_of(" Number of ions         2"),
+            Some(("ions".into(), 2))
+        );
         assert_eq!(
             parse_number_of("Number of bins in DOS 2001"),
             Some(("bins in DOS".into(), 2001))

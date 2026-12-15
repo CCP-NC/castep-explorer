@@ -172,7 +172,9 @@ mod tests {
     fn truncated_block_warns() {
         let mut r = rdr("start\na\n");
         let first = r.next_line().unwrap().unwrap().to_owned();
-        assert!(Block::read_until(&mut r, &first, |l| l == "--", 1, false).unwrap().is_none());
+        assert!(Block::read_until(&mut r, &first, |l| l == "--", 1, false)
+            .unwrap()
+            .is_none());
         assert_eq!(r.warnings().len(), 1);
         assert_eq!(r.warnings()[0].line, Some(1));
     }
@@ -181,7 +183,9 @@ mod tests {
     fn eof_possible_returns_partial() {
         let mut r = rdr("start\na\n");
         let first = r.next_line().unwrap().unwrap().to_owned();
-        let b = Block::read_until(&mut r, &first, |l| l == "--", 1, true).unwrap().unwrap();
+        let b = Block::read_until(&mut r, &first, |l| l == "--", 1, true)
+            .unwrap()
+            .unwrap();
         assert_eq!(b.len(), 2);
         assert!(r.warnings().is_empty());
     }

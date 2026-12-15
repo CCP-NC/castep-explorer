@@ -540,7 +540,7 @@ fn k_points() {
         ",
         json!({"k_points": {"num_kpoints": 2}}),
     );
-    // Upstream builds qpt from (qx, qy, qx); the expected value below pins that behaviour.
+    // Upstream builds qpt from (qx, qy, qx) (typo); this port keeps qz.
     check_snippet(
         "
              +++++++++++++++++++++++++++++++++++++++++++++++++++++++
@@ -553,7 +553,7 @@ fn k_points() {
         json!({"k_points": {
             "points": [
                 {"qpt": [0.0, 0.0, 0.0], "weight": 1.0},
-                {"qpt": [4.0, 6.0, 4.0], "weight": 5.0}
+                {"qpt": [4.0, 6.0, 8.0], "weight": 5.0}
             ],
             "num_kpoints": 2
         }}),

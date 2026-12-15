@@ -166,21 +166,34 @@ fn grid_to_js(
             .map(|_| ())
             .map_err(|_| JsError::new("failed to build result object"))
     };
-    let cols = js_sys::Array::new();
-    for col in &columns {
-        let obj = js_sys::Object::new();
-        set(&obj, "name", &JsValue::from_str(&col.name))?;
-        set(
-            &obj,
-            "values",
-            &js_sys::Float64Array::from(col.values.as_slice()),
-        )?;
-        cols.push(&obj);
-    }
     let data = js_sys::Reflect::get(&value, &JsValue::from_str("data"))
         .map_err(|_| JsError::new("failed to build result object"))?;
-    set(&data, "columns", &cols)?;
+    set(&data, "columns", &JsValue::from(columns_to_js(&columns)?))?;
     Ok(value)
+}
+
+fn columns_to_js(
+    columns: &[castep_outputs::parsers::fmt_grid::GridColumn],
+) -> Result<js_sys::Array, JsError> {
+    let cols = js_sys::Array::new();
+    for col in columns {
+        let obj = js_sys::Object::new();
+        let err = || JsError::new("failed to build result object");
+        js_sys::Reflect::set(
+            &obj,
+            &JsValue::from_str("name"),
+            &JsValue::from_str(&col.name),
+        )
+        .map_err(|_| err())?;
+        js_sys::Reflect::set(
+            &obj,
+            &JsValue::from_str("values"),
+            &js_sys::Float64Array::from(col.values.as_slice()),
+        )
+        .map_err(|_| err())?;
+        cols.push(&obj);
+    }
+    Ok(cols)
 }
 
 macro_rules! grid_export {
@@ -216,6 +229,8 @@ grid_export!(
 );
 
 /// Parse a file, choosing the format from `filename`'s extension.
+///
+/// Volumetric grid formats return their columns as `Float64Array` (see `GridDataJs`).
 #[wasm_bindgen(
     js_name = "parseAuto",
     unchecked_return_type = "ParseOutput<ParsedFile>"
@@ -227,7 +242,27 @@ pub fn parse_auto(
 ) -> Result<JsValue, JsError> {
     let input = Input::from_js(&input)?;
     let options = options_from_js(options)?;
-    to_js(parse_auto_bytes(filename, input.as_bytes(), &options))
+    let mut out = parse_auto_bytes(filename, input.as_bytes(), &options)
+        .map_err(|e| JsError::new(&e.to_string()))?;
+    let columns = out.data.grid_mut().map(|g| std::mem::take(&mut g.columns));
+    let ser = serde_wasm_bindgen::Serializer::new().serialize_maps_as_objects(true);
+    let value = out
+        .serialize(&ser)
+        .map_err(|e| JsError::new(&format!("serialisation failed: {e}")))?;
+    if let Some(columns) = columns {
+        let get = |t: &JsValue, k: &str| {
+            js_sys::Reflect::get(t, &JsValue::from_str(k))
+                .map_err(|_| JsError::new("failed to build result object"))
+        };
+        let tagged = get(&get(&value, "data")?, "data")?;
+        js_sys::Reflect::set(
+            &tagged,
+            &JsValue::from_str("columns"),
+            &JsValue::from(columns_to_js(&columns)?),
+        )
+        .map_err(|_| JsError::new("failed to build result object"))?;
+    }
+    Ok(value)
 }
 
 /// Lazy, frame-by-frame reader for `.md` / `.geom` files.

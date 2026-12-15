@@ -2025,19 +2025,19 @@ fn parse_kpoints_list(lines: &[&str]) -> KPoints {
             continue;
         };
         let toks: Vec<&str> = inner.split_whitespace().collect();
-        let [idx, qx, qy, _qz, wt] = toks.as_slice() else {
+        let [idx, qx, qy, qz, wt] = toks.as_slice() else {
             continue;
         };
-        if idx.len() != 1 || !is_digits(idx) {
+        if !is_digits(idx) {
             continue;
         }
-        let (Some(qx), Some(qy), Some(wt)) = (num(qx), num(qy), num(wt)) else {
+        let (Some(qx), Some(qy), Some(qz), Some(wt)) = (num(qx), num(qy), num(qz), num(wt)) else {
             continue;
         };
-        // Upstream builds `qpt` from `(qx, qy, qx)`, not `(qx, qy, qz)`. The upstream
-        // test suite pins this, so it is reproduced here rather than silently fixed.
+        // Upstream builds `qpt` from `(qx, qy, qx)` (a typo) and only accepts one-digit
+        // k-point numbers; neither is reproduced here.
         points.push(KPoint {
-            qpt: [qx, qy, qx],
+            qpt: [qx, qy, qz],
             weight: wt,
         });
     }

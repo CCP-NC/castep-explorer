@@ -124,6 +124,97 @@ text_export!(
     "ParseOutput<PhononDosData>"
 );
 
+text_export!(
+    "parseEpme",
+    parse_epme,
+    castep_outputs::parsers::epme::parse_epme_bytes,
+    "ParseOutput<EpmeData>"
+);
+text_export!(
+    "parseCstEsp",
+    parse_cst_esp,
+    castep_outputs::bin_parsers::cst_esp::parse_cst_esp_bytes,
+    "ParseOutput<CstEspData>"
+);
+text_export!(
+    "parseEpmeBin",
+    parse_epme_bin,
+    castep_outputs::bin_parsers::epme_bin::parse_epme_bin_bytes,
+    "ParseOutput<EpmeBinData>"
+);
+
+#[wasm_bindgen(typescript_custom_section)]
+const GRID_TS: &'static str = r#"
+/** A grid value column; `values` is a flat `Float64Array`, x (first index) fastest. */
+export interface GridColumnJs { name: string; values: Float64Array; }
+/** Volumetric grid data with dense columns exposed as `Float64Array`. */
+export type GridDataJs = Omit<GridData, "columns"> & { columns: GridColumnJs[] };
+"#;
+
+/// Serialise grid data with every column's values as a `Float64Array` (no per-element JS objects).
+fn grid_to_js(
+    out: Result<ParseOutput<castep_outputs::parsers::fmt_grid::GridData>, ParseError>,
+) -> Result<JsValue, JsError> {
+    let mut out = out.map_err(|e| JsError::new(&e.to_string()))?;
+    let columns = std::mem::take(&mut out.data.columns);
+    let ser = serde_wasm_bindgen::Serializer::new().serialize_maps_as_objects(true);
+    let value = out
+        .serialize(&ser)
+        .map_err(|e| JsError::new(&format!("serialisation failed: {e}")))?;
+    let set = |target: &JsValue, key: &str, v: &JsValue| {
+        js_sys::Reflect::set(target, &JsValue::from_str(key), v)
+            .map(|_| ())
+            .map_err(|_| JsError::new("failed to build result object"))
+    };
+    let cols = js_sys::Array::new();
+    for col in &columns {
+        let obj = js_sys::Object::new();
+        set(&obj, "name", &JsValue::from_str(&col.name))?;
+        set(
+            &obj,
+            "values",
+            &js_sys::Float64Array::from(col.values.as_slice()),
+        )?;
+        cols.push(&obj);
+    }
+    let data = js_sys::Reflect::get(&value, &JsValue::from_str("data"))
+        .map_err(|_| JsError::new("failed to build result object"))?;
+    set(&data, "columns", &cols)?;
+    Ok(value)
+}
+
+macro_rules! grid_export {
+    ($js:literal, $rust:ident, $core:path) => {
+        #[wasm_bindgen(js_name = $js, unchecked_return_type = "ParseOutput<GridDataJs>")]
+        pub fn $rust(input: JsInput, options: Option<JsOptions>) -> Result<JsValue, JsError> {
+            let input = Input::from_js(&input)?;
+            let options = options_from_js(options)?;
+            grid_to_js($core(input.as_bytes(), &options))
+        }
+    };
+}
+
+grid_export!(
+    "parseDenFmt",
+    parse_den_fmt,
+    castep_outputs::parsers::fmt_grid::parse_den_fmt_bytes
+);
+grid_export!(
+    "parsePotFmt",
+    parse_pot_fmt,
+    castep_outputs::parsers::fmt_grid::parse_pot_fmt_bytes
+);
+grid_export!(
+    "parseElfFmt",
+    parse_elf_fmt,
+    castep_outputs::parsers::fmt_grid::parse_elf_fmt_bytes
+);
+grid_export!(
+    "parseChdiffFmt",
+    parse_chdiff_fmt,
+    castep_outputs::parsers::fmt_grid::parse_chdiff_fmt_bytes
+);
+
 /// Parse a file, choosing the format from `filename`'s extension.
 #[wasm_bindgen(
     js_name = "parseAuto",

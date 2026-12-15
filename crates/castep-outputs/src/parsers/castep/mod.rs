@@ -9,6 +9,7 @@
 
 pub mod block;
 pub mod cell;
+pub mod external;
 pub mod geom_md;
 pub mod header;
 pub mod properties;
@@ -183,6 +184,8 @@ pub struct CastepRun {
     pub properties: properties::PropertySections,
     #[serde(flatten)]
     pub spectra: spectra::SpectraSections,
+    #[serde(flatten)]
+    pub external: external::ExternalSections,
 }
 
 pub fn parse_castep_reader<R: BufRead>(
@@ -208,7 +211,8 @@ pub fn parse_castep_reader<R: BufRead>(
             || run.scf.handle(&line, &mut r, &ctx)?
             || run.geom_md.handle(&line, &mut r, &ctx)?
             || run.properties.handle(&line, &mut r, &ctx)?
-            || run.spectra.handle(&line, &mut r, &ctx)?;
+            || run.spectra.handle(&line, &mut r, &ctx)?
+            || run.external.handle(&line, &mut r, &ctx)?;
         if let Some(mem) = run.geom_md.memory_estimate_override.take() {
             run.header.memory_estimate = mem;
         }

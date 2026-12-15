@@ -1,6 +1,28 @@
 //! `.castep` output parser.
+//!
+//! Layout: [`mod@header`] (build info, run bookkeeping, options), [`cell`] (cell, species,
+//! pseudopotentials, k-points, symmetry), [`scf`] (SCF cycles, energies, dipole),
+//! [`geom_md`] (forces, stresses, geometry optimisation, MD), [`properties`]
+//! (populations, NMR, elastic, polarisation) and [`spectra`] (phonons, optics, TDDFT,
+//! band structure, thermodynamics). Each module owns a `*Sections` struct that is
+//! flattened into [`CastepRun`], and a `handle` method that recognises its sections.
+
+pub mod block;
+pub mod cell;
+pub mod geom_md;
+pub mod header;
+pub mod properties;
+pub mod scf;
+pub mod spectra;
+pub mod util;
+
+use std::io::BufRead;
 
 use bitflags::bitflags;
+use serde::{Deserialize, Serialize};
+
+use crate::error::{ParseError, ParseOptions, ParseOutput};
+use crate::reader::LineReader;
 
 bitflags! {
     /// Which sections of a `.castep` file to extract.
@@ -129,6 +151,90 @@ impl CastepFilters {
         Some(out)
     }
 }
+
+
+/// Shared, read-only context for section handlers.
+#[derive(Debug, Clone, Copy)]
+pub struct Ctx {
+    pub filters: CastepFilters,
+}
+
+impl Ctx {
+    /// Is any of `f` requested?
+    pub fn wants(&self, f: CastepFilters) -> bool {
+        self.filters.intersects(f)
+    }
+}
+
+/// One calculation found in a `.castep` file (a file may hold several: continuations,
+/// restarts, ...). Fields are grouped by the module that parses them; the groups are
+/// flattened so the JSON stays flat, matching upstream.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "tsify", derive(tsify_next::Tsify))]
+pub struct CastepRun {
+    #[serde(flatten)]
+    pub header: header::HeaderSections,
+    #[serde(flatten)]
+    pub cell: cell::CellSections,
+    #[serde(flatten)]
+    pub scf: scf::ScfSections,
+    #[serde(flatten)]
+    pub geom_md: geom_md::GeomMdSections,
+    #[serde(flatten)]
+    pub properties: properties::PropertySections,
+    #[serde(flatten)]
+    pub spectra: spectra::SpectraSections,
+}
+
+pub fn parse_castep_reader<R: BufRead>(
+    reader: R,
+    options: &ParseOptions,
+) -> Result<ParseOutput<Vec<CastepRun>>, ParseError> {
+    let ctx = Ctx {
+        filters: options.filters.unwrap_or_default(),
+    };
+    let mut r = LineReader::new(reader);
+    let mut runs: Vec<CastepRun> = Vec::new();
+    let mut run = CastepRun::default();
+    let mut touched = false;
+    let mut line = String::new();
+
+    loop {
+        match r.next_line()? {
+            Some(l) => {
+                line.clear();
+                line.push_str(l);
+            }
+            None => break,
+        }
+        if header::starts_run(&line) {
+            if touched {
+                runs.push(std::mem::take(&mut run));
+            }
+            run = CastepRun::default();
+            touched = true;
+        }
+        let handled = run.header.handle(&line, &mut r, &ctx)?
+            || run.cell.handle(&line, &mut r, &ctx)?
+            || run.scf.handle(&line, &mut r, &ctx)?
+            || run.geom_md.handle(&line, &mut r, &ctx)?
+            || run.properties.handle(&line, &mut r, &ctx)?
+            || run.spectra.handle(&line, &mut r, &ctx)?;
+        touched |= handled;
+    }
+    if touched {
+        runs.push(run);
+    }
+    let warnings = r.take_warnings();
+    ParseOutput::finish(runs, warnings, options)
+}
+
+super::text_entry_points!(
+    parse_castep_reader,
+    parse_castep_str,
+    parse_castep_bytes,
+    Vec<CastepRun>
+);
 
 #[cfg(test)]
 mod tests {

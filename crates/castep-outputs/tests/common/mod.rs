@@ -337,3 +337,32 @@ pub fn assert_no_warnings<T>(out: &ParseOutput<T>) {
         out.warnings
     );
 }
+
+// ---------------------------------------------------------------------------
+// `.castep` helpers: compare only the keys one section module is responsible for
+// ---------------------------------------------------------------------------
+
+/// `actual` and `expected` are JSON arrays of runs. For each run and each of `keys`:
+/// if `expected` has the key, `actual` must have an equal value (tolerance applied);
+/// if `expected` lacks it, `actual` must lack it too. Other keys are ignored, so a
+/// section module can be verified before the whole parser is complete.
+#[track_caller]
+pub fn assert_runs_subset(actual: &Value, expected: &Value, keys: &[&str]) {
+    let (Value::Array(a), Value::Array(e)) = (actual, expected) else {
+        panic!("both sides must be arrays of runs");
+    };
+    assert_eq!(a.len(), e.len(), "number of runs differs");
+    let mut problems = Vec::new();
+    for (i, (ar, er)) in a.iter().zip(e).enumerate() {
+        for key in keys {
+            match (ar.get(*key), er.get(*key)) {
+                (Some(av), Some(ev)) => diff(av, ev, &format!("$[{i}].{key}"), &mut problems),
+                (None, None) => {}
+                (Some(av), None) if av.is_null() => {}
+                (Some(av), None) => problems.push(format!("$[{i}].{key}: unexpected in actual: {}", short(av))),
+                (None, Some(ev)) => problems.push(format!("$[{i}].{key}: missing in actual (expected {})", short(ev))),
+            }
+        }
+    }
+    assert!(problems.is_empty(), "JSON mismatch:\n  {}", problems.join("\n  "));
+}

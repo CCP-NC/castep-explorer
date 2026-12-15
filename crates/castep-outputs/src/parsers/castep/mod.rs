@@ -195,28 +195,22 @@ pub fn parse_castep_reader<R: BufRead>(
     let mut r = LineReader::new(reader);
     let mut runs: Vec<CastepRun> = Vec::new();
     let mut run = CastepRun::default();
-    let mut touched = false;
     let mut line = String::new();
 
     while let Some(l) = r.next_line()? {
         line.clear();
         line.push_str(l);
-        if header::starts_run(&line) {
-            if touched {
-                runs.push(std::mem::take(&mut run));
-            }
-            run = CastepRun::default();
-            touched = true;
+        if header::starts_run(&line) && run != CastepRun::default() {
+            runs.push(std::mem::take(&mut run));
         }
-        let handled = run.header.handle(&line, &mut r, &ctx)?
+        let _consumed = run.header.handle(&line, &mut r, &ctx)?
             || run.cell.handle(&line, &mut r, &ctx)?
             || run.scf.handle(&line, &mut r, &ctx)?
             || run.geom_md.handle(&line, &mut r, &ctx)?
             || run.properties.handle(&line, &mut r, &ctx)?
             || run.spectra.handle(&line, &mut r, &ctx)?;
-        touched |= handled;
     }
-    if touched {
+    if run != CastepRun::default() {
         runs.push(run);
     }
     let warnings = r.take_warnings();

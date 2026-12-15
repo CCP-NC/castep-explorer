@@ -4,6 +4,13 @@ import { readFile } from "node:fs/promises";
 
 import init, {
   MdGeomReader,
+  parseCstEsp,
+  parseDenFmt,
+  parseElfFmt,
+  parseChdiffFmt,
+  parseEpme,
+  parseEpmeBin,
+  parsePotFmt,
   parseAuto,
   parseBands,
   parseCastep,
@@ -14,6 +21,7 @@ import init, {
   parsePhonon,
   parsePhononDos,
 } from "../js/index.js";
+import * as api from "../js/index.js";
 
 const fixture = (name) =>
   new URL(`../../../fixtures/inputs/${name}`, import.meta.url);
@@ -153,7 +161,7 @@ test("parseCastep: test.castep has 2 runs", async () => {
   const bytes = await bytesOf("test.castep");
   assert.equal(parseCastep(bytes).data.length, 2);
   assert.equal(parseCastep(bytes, { filters: "CELL" }).data.length, 2);
-  assert.equal(parseCastep(bytes, { filters: 1 }).data.length, 2);
+  assert.equal(parseCastep(bytes, { filters: 1 << 1 }).data.length, 2);
 });
 
 test("parseCastep: invalid filters string throws", async () => {
@@ -161,15 +169,11 @@ test("parseCastep: invalid filters string throws", async () => {
   assert.throws(() => parseCastep(bytes, { filters: "BOGUS" }), /unknown CastepFilters/);
 });
 
-test(
-  "parseCastep: default filters include build_info, CELL filter omits it",
-  { todo: "castep section parsers are TODO stubs (castep-outputs/src/parsers/castep/*.rs); runs serialise empty" },
-  async () => {
-    const bytes = await bytesOf("test.castep");
-    assert.ok(parseCastep(bytes).data[0].build_info);
-    assert.equal(parseCastep(bytes, { filters: "CELL" }).data[0].build_info, undefined);
-  },
-);
+test("parseCastep: default filters include build_info, CELL filter omits it", async () => {
+  const bytes = await bytesOf("test.castep");
+  assert.ok(parseCastep(bytes).data[0].build_info);
+  assert.equal(parseCastep(bytes, { filters: "CELL" }).data[0].build_info, undefined);
+});
 
 test("MdGeomReader: header is a string", async () => {
   const reader = new MdGeomReader(await bytesOf("si8-md.md"));
@@ -228,7 +232,9 @@ function camelKeys(value, path = "$", found = []) {
   return found;
 }
 
-test("result keys are snake_case", async () => {
+test(
+  "result keys are snake_case",
+  async () => {
   const cases = [
     parseBands(await bytesOf("test.bands")),
     parseCell(await bytesOf("test.cell")),
@@ -240,9 +246,13 @@ test("result keys are snake_case", async () => {
     parseCastep(await bytesOf("test.castep")),
   ];
   for (const out of cases) {
-    assert.deepEqual(camelKeys(out.data), []);
+    // The `.castep` `options` block mirrors CASTEP's verbatim, user-facing labels
+    // ('deltaSCF calculation', ...); those free-text map keys are data, not schema.
+    const found = camelKeys(out.data).filter((p) => !/\.options\./.test(p));
+    assert.deepEqual(found, []);
   }
-});
+  },
+);
 
 test("pkg/index.d.ts exposes the public API", async () => {
   const index = await readPkg("index.d.ts");
@@ -260,5 +270,268 @@ test("parse* declarations do not leak any in return types", async () => {
   for (const decl of decls) {
     const ret = decl.slice(decl.lastIndexOf("): ") + 3);
     assert.doesNotMatch(ret, /\bany\b/, decl);
+  }
+});
+
+const golden = async (name) =>
+  JSON.parse(await readFile(new URL(`../../../fixtures/golden/${name}.json`, import.meta.url), "utf8"));
+
+const severeWarnings = (out) => out.warnings.filter((w) => w.severity === "warning");
+
+// Text formats that return plain objects or grids: [wasm function, fixture name].
+const moreFormats = [
+  ["parseEpme", "test.epme"],
+  ["parseDenFmt", "test.den_fmt"],
+  ["parsePotFmt", "test.pot_fmt"],
+  ["parseElfFmt", "test.elf_fmt"],
+  ["parseChdiffFmt", "test.chdiff_fmt"],
+];
+const moreFns = { parseEpme, parseDenFmt, parsePotFmt, parseElfFmt, parseChdiffFmt };
+
+for (const [name, file] of moreFormats) {
+  test(`${name}: string and Uint8Array inputs agree`, async () => {
+    const bytes = await bytesOf(file);
+    const text = new TextDecoder().decode(bytes);
+    assert.deepEqual(moreFns[name](text), moreFns[name](bytes));
+  });
+
+  test(`${name}: clean fixture has no warning-severity diagnostics`, async () => {
+    const out = moreFns[name](await bytesOf(file));
+    assert.ok("data" in out && "warnings" in out);
+    assert.deepEqual(severeWarnings(out), []);
+  });
+
+  test(`${name}: truncated input does not crash the process`, async () => {
+    const bytes = await bytesOf(file);
+    const half = bytes.subarray(0, Math.floor(bytes.length / 2));
+    try {
+      const out = moreFns[name](half);
+      assert.ok(out.warnings.length > 0, "truncated input should warn");
+    } catch (err) {
+      assert.ok(err instanceof Error);
+      assert.equal(typeof err.message, "string");
+    }
+  });
+
+  test(`${name}: CRLF input gives the same data`, async () => {
+    const text = new TextDecoder().decode(await bytesOf(file));
+    assert.deepEqual(moreFns[name](toCrlf(text)).data, moreFns[name](text).data);
+  });
+}
+
+// Binary formats: Uint8Array only.
+for (const [name, file, fn] of [
+  ["parseCstEsp", "test.cst_esp", parseCstEsp],
+  ["parseEpmeBin", "test.epme_bin", parseEpmeBin],
+]) {
+  test(`${name}: clean fixture has no warning-severity diagnostics`, async () => {
+    const out = fn(await bytesOf(file));
+    assert.deepEqual(severeWarnings(out), []);
+  });
+
+  test(`${name}: truncated input does not crash the process`, async () => {
+    const bytes = await bytesOf(file);
+    const half = bytes.subarray(0, Math.floor(bytes.length / 2));
+    try {
+      const out = fn(half);
+      assert.ok(out.warnings.length > 0, "truncated input should warn");
+    } catch (err) {
+      assert.ok(err instanceof Error);
+      assert.equal(typeof err.message, "string");
+    }
+  });
+}
+
+test("parseCstEsp: concrete values from test.cst_esp golden", async () => {
+  const g = await golden("cst_esp");
+  const out = parseCstEsp(await bytesOf("test.cst_esp"));
+  assert.equal(out.data.n_spins, g.n_spins);
+  assert.deepEqual(out.data.grid, g.grid);
+  assert.equal(out.data.esp[0][0][0].re, g.esp[0][0][0].real);
+});
+
+test("parseEpmeBin: concrete values from test.epme_bin golden", async () => {
+  const g = await golden("epme_bin");
+  const out = parseEpmeBin(await bytesOf("test.epme_bin"));
+  assert.equal(out.data.version, g.version);
+  assert.equal(out.data.n_ions, g.n_ions);
+  assert.equal(out.data.n_spins, g.n_spins);
+  assert.equal(out.data.fermi_energy, g.fermi_energy);
+});
+
+test("parseEpme: concrete values from test.epme golden", async () => {
+  const g = await golden("epme");
+  const out = parseEpme(await bytesOf("test.epme"));
+  assert.equal(out.data.version, g.version);
+  assert.equal(out.data.volume, g.volume);
+  assert.equal(out.data.fermi_energy, g.fermi_energy);
+  assert.equal(out.data.n_bands, g.n_bands);
+  assert.equal(out.data.n_branches, g.n_branches);
+});
+
+// Grid formats: columns[i].values must be a real Float64Array matching the golden column.
+const gridCases = [
+  ["parseDenFmt", "test.den_fmt", "den_fmt", "charge"],
+  ["parsePotFmt", "test.pot_fmt", "pot_fmt", "pot"],
+  ["parseElfFmt", "test.elf_fmt", "elf_fmt", "chi_alpha"],
+  ["parseChdiffFmt", "test.chdiff_fmt", "chdiff_fmt", "charge"],
+];
+const gridFns = { parseDenFmt, parsePotFmt, parseElfFmt, parseChdiffFmt };
+
+for (const [name, file, gold, key] of gridCases) {
+  test(`${name}: columns[0].values is Float64Array matching golden ${key}`, async () => {
+    const out = gridFns[name](await bytesOf(file));
+    const col = out.data.columns[0];
+    assert.equal(col.name, key);
+    assert.ok(col.values instanceof Float64Array);
+    assert.deepEqual(Array.from(col.values), (await golden(gold))[key]);
+  });
+}
+
+test("parseDenFmt: header and grid from test.den_fmt", async () => {
+  const out = parseDenFmt(await bytesOf("test.den_fmt"));
+  assert.equal(out.data.kind, "den_fmt");
+  assert.equal(out.data.header.nspins, 1);
+  assert.deepEqual(out.data.grid, [24, 24, 24]);
+  assert.equal(out.data.columns[0].values.length, 8);
+});
+
+test("parseElfFmt: two Float64Array columns", async () => {
+  const out = parseElfFmt(await bytesOf("test.elf_fmt"));
+  assert.deepEqual(out.data.columns.map((c) => c.name), ["chi_alpha", "chi_beta"]);
+  for (const col of out.data.columns) assert.ok(col.values instanceof Float64Array);
+});
+
+test("parseAuto: grid formats return Float64Array columns", async () => {
+  const out = api.parseAuto("x.den_fmt", await bytesOf("test.den_fmt"));
+  assert.equal(out.data.format, "den_fmt");
+  assert.ok(out.data.data.columns[0].values instanceof Float64Array);
+  assert.deepEqual(
+    Array.from(out.data.data.columns[0].values),
+    (await golden("den_fmt")).charge,
+  );
+});
+
+// Result shapes: parseAuto is the only route for some formats (see the export test below).
+const autoCases = [
+  ["castep", "test.castep"],
+  ["bands", "test.bands"],
+  ["cell", "test.cell"],
+  ["param", "test.param"],
+  ["geom", "test.md"],
+  ["md", "test.md"],
+  ["phonon", "test.phonon"],
+  ["phonon_dos", "test.phonon_dos"],
+  ["err", "test.err"],
+  ["magres", "test.magres"],
+  ["elastic", "test.elastic"],
+  ["efield", "test.efield"],
+  ["tddft", "test.tddft"],
+  ["ts", "test.ts"],
+  ["hug", "test.hug"],
+  ["xrd_sf", "test.xrd_sf"],
+  ["epme", "test.epme"],
+  ["den_fmt", "test.den_fmt"],
+  ["pot_fmt", "test.pot_fmt"],
+  ["elf_fmt", "test.elf_fmt"],
+  ["chdiff_fmt", "test.chdiff_fmt"],
+  ["cst_esp", "test.cst_esp"],
+  ["epme_bin", "test.epme_bin"],
+];
+
+for (const [ext, file] of autoCases) {
+  test(`parseAuto: .${ext} dispatches and reports format '${ext}'`, async () => {
+    const out = api.parseAuto(`some/dir/x.${ext}`, await bytesOf(file));
+    assert.equal(out.data.format, ext);
+    assert.deepEqual(severeWarnings(out), []);
+  });
+}
+
+test("parseAuto: concrete values from hug, ts, efield, magres, elastic goldens", async () => {
+  const hug = api.parseAuto("x.hug", await bytesOf("test.hug")).data.data;
+  assert.equal(hug.compression[0], 0.99);
+  assert.equal(hug.temperature.length, 3);
+
+  const ts = api.parseAuto("x.ts", await bytesOf("test.ts")).data.data;
+  assert.equal(ts.confirmation, true);
+
+  const efield = api.parseAuto("x.efield", await bytesOf("test.efield")).data.data;
+  assert.equal(efield.ions, 2);
+  assert.equal(efield.branches, 6);
+
+  const magres = api.parseAuto("x.magres", await bytesOf("test.magres")).data.data;
+  assert.equal(magres.calc.code, "CASTEP");
+
+  const elastic = api.parseAuto("x.elastic", await bytesOf("test.elastic")).data.data;
+  assert.equal(elastic.ions, 4);
+});
+
+test("parseAuto: lowercase and uppercase extensions both dispatch", async () => {
+  const bytes = await bytesOf("test.err");
+  assert.equal(api.parseAuto("TEST.ERR", bytes).data.format, "err");
+  assert.equal(api.parseAuto("test.err", bytes).data.format, "err");
+});
+
+test("no NaN anywhere in parse results", async () => {
+  const found = [];
+  for (const [ext, file] of autoCases) {
+    const out = api.parseAuto(`x.${ext}`, await bytesOf(file));
+    nanPaths(out.data, ext, found);
+  }
+  assert.deepEqual(found, []);
+});
+
+function nanPaths(value, path, found) {
+  if (typeof value === "number") {
+    if (Number.isNaN(value)) found.push(path);
+  } else if (ArrayBuffer.isView(value)) {
+    for (let i = 0; i < value.length; i++) {
+      if (Number.isNaN(value[i])) found.push(`${path}[${i}]`);
+    }
+  } else if (Array.isArray(value)) {
+    value.forEach((v, i) => nanPaths(v, `${path}[${i}]`, found));
+  } else if (value instanceof Map) {
+    for (const [k, v] of value) nanPaths(v, `${path}.${k}`, found);
+  } else if (value && typeof value === "object") {
+    for (const [k, v] of Object.entries(value)) nanPaths(v, `${path}.${k}`, found);
+  }
+  return found;
+}
+
+// Exported directly from src/lib.rs. Currently missing: only reachable through parseAuto.
+const directOnly = [
+  "parseHug",
+  "parseTs",
+  "parseEfield",
+  "parseMagres",
+  "parseElastic",
+  "parseTddft",
+  "parseXrdSf",
+];
+
+for (const name of directOnly) {
+  test(
+    `${name}: exported from the wasm module`,
+    () => {
+      assert.equal(typeof api[name], "function");
+    },
+  );
+}
+
+test("parseAuto: unsupported extension throws", () => {
+  assert.throws(() => api.parseAuto("file.xyz", "x"), /unsupported file format/);
+});
+
+test("pkg/castep_outputs_wasm.d.ts declares GridDataJs and every parse* function", async () => {
+  const main = await readPkg("castep_outputs_wasm.d.ts");
+  assert.match(main, /export type GridDataJs/);
+  assert.match(main, /export interface GridColumnJs/);
+  const names = [
+    "parseAuto", "parseBands", "parseCastep", "parseCell", "parseChdiffFmt", "parseCstEsp",
+    "parseDenFmt", "parseElfFmt", "parseEpme", "parseEpmeBin", "parseErr", "parseMdGeom",
+    "parseParam", "parsePhonon", "parsePhononDos", "parsePotFmt",
+  ];
+  for (const name of names) {
+    assert.match(main, new RegExp(`export function ${name}\\(`), name);
   }
 });

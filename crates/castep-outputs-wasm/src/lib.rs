@@ -125,6 +125,48 @@ text_export!(
 );
 
 text_export!(
+    "parseMagres",
+    parse_magres,
+    castep_outputs::parsers::magres::parse_magres_bytes,
+    "ParseOutput<MagresData>"
+);
+text_export!(
+    "parseElastic",
+    parse_elastic,
+    castep_outputs::parsers::elastic::parse_elastic_bytes,
+    "ParseOutput<ElasticData>"
+);
+text_export!(
+    "parseEfield",
+    parse_efield,
+    castep_outputs::parsers::efield::parse_efield_bytes,
+    "ParseOutput<EfieldData>"
+);
+text_export!(
+    "parseTddft",
+    parse_tddft,
+    castep_outputs::parsers::tddft::parse_tddft_bytes,
+    "ParseOutput<TddftData>"
+);
+text_export!(
+    "parseTs",
+    parse_ts,
+    castep_outputs::parsers::ts::parse_ts_bytes,
+    "ParseOutput<TsData>"
+);
+text_export!(
+    "parseHug",
+    parse_hug,
+    castep_outputs::parsers::hug::parse_hug_bytes,
+    "ParseOutput<HugData>"
+);
+text_export!(
+    "parseXrdSf",
+    parse_xrd_sf,
+    castep_outputs::parsers::xrd_sf::parse_xrd_sf_bytes,
+    "ParseOutput<XrdSfData>"
+);
+text_export!(
     "parseEpme",
     parse_epme,
     castep_outputs::parsers::epme::parse_epme_bytes,

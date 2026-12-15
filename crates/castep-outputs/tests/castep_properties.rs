@@ -696,7 +696,7 @@ ni nsp  Zion     frac_a1     frac_a2     frac_a3      pol_G1      pol_G2     pol
     )
     .unwrap();
     assert!(!out.warnings.is_empty());
-    assert!(out.data[0].properties.berry_phase.is_none());
+    assert!(out.data.iter().all(|run| run.properties.berry_phase.is_none()));
 }
 
 // ---------------------------------------------------------------------------
@@ -724,8 +724,8 @@ fn popn_filter_skips_sections_but_consumes_them() {
         ..Default::default()
     };
     let out = parse_castep_str(POPN_SNIPPET, &opts).unwrap();
-    assert!(out.data[0].properties.mulliken_popn.is_none());
-    assert!(out.data[0].properties.bonds.is_none());
+    assert!(out.data.iter().all(|run| run.properties.mulliken_popn.is_none()));
+    assert!(out.data.iter().all(|run| run.properties.bonds.is_none()));
 
     let out = parse_castep_str(POPN_SNIPPET, &ParseOptions::default()).unwrap();
     assert!(out.data[0].properties.mulliken_popn.is_some());
@@ -746,7 +746,7 @@ fn elastic_filter_skips_tensor() {
         ..Default::default()
     };
     let out = parse_castep_str(text, &opts).unwrap();
-    assert!(out.data[0].properties.elastic.is_none());
+    assert!(out.data.iter().all(|run| run.properties.elastic.is_none()));
 }
 
 #[test]

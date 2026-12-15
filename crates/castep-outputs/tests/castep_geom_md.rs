@@ -814,10 +814,9 @@ fn filters_gate_sections() {
         ..Default::default()
     };
     let out = parse_castep_str(GEOM_OUTPUT, &opts).expect("parse");
-    let run = &out.data[0];
-    assert!(run.geom_md.forces.is_none());
-    assert!(run.geom_md.geom_opt.is_none());
-    assert!(run.geom_md.minimisation.is_empty());
+    assert!(out.data.iter().all(|run| run.geom_md.forces.is_none()
+        && run.geom_md.geom_opt.is_none()
+        && run.geom_md.minimisation.is_empty()));
 
     let opts = ParseOptions {
         filters: Some(CastepFilters::FORCE),
@@ -828,8 +827,10 @@ fn filters_gate_sections() {
     assert!(run.geom_md.forces.is_some());
     assert!(run.geom_md.stresses.is_none());
     let out = parse_castep_str(GEOM_OUTPUT, &opts).expect("parse");
-    assert!(out.data[0].geom_md.geom_opt.is_none());
-    assert!(out.data[0].geom_md.forces.is_none());
+    assert!(out
+        .data
+        .iter()
+        .all(|run| run.geom_md.geom_opt.is_none() && run.geom_md.forces.is_none()));
 
     let opts = ParseOptions {
         filters: Some(CastepFilters::FINAL_CONFIG),

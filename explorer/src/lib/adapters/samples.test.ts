@@ -2,7 +2,12 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { beforeAll, describe, expect, it } from 'vitest'
 import init, { parseAuto } from 'castep-outputs-wasm'
-import { bandsDataToMatterviz, buildPdosProjections, extractKpointLabelsFromCellText } from './bands'
+import {
+  bandsDataToMatterviz,
+  buildPdosProjections,
+  computeElectronicDos,
+  extractKpointLabelsFromCellText,
+} from './bands'
 import { phononDataToMatterviz } from './phonon'
 import { gridDataToScalarGrid } from './volumetric'
 import { cellDataToStructure } from './structure'
@@ -207,5 +212,43 @@ describe('real CASTEP sample parsing & MatterViz adapters', () => {
     expect(s[0][gamma]).toBeGreaterThan(0.9)
     expect(p[0][gamma]).toBeLessThan(0.05)
     expect(p[3][gamma]).toBeGreaterThan(0.9)
+  })
+
+  const integral = (dos: { energies: number[] }, y: number[]) => {
+    const dE = dos.energies[1] - dos.energies[0]
+    return y.reduce((a, b) => a + b, 0) * dE
+  }
+
+  it('computes Si2 electronic DOS and PDOS on a shared grid', () => {
+    const bands = loadSample('Si2.bands').data.data as any
+    const pd = loadSample('Si2.pdos_bin').data.data as any
+    const structure = cellDataToStructure(loadSample('Si2.cell').data.data as any)
+    const dos = computeElectronicDos(bands, pd, structure)
+    expect(dos.total.energies).toHaveLength(500)
+    expect(dos.total.densities).toHaveLength(500)
+    expect(dos.total.spin_polarized).toBe(false)
+    expect(dos.total.energy_unit).toBe('eV')
+    const nBands = bandsDataToMatterviz(bands).summary.nBands
+    // 2 electrons per band, k-weights normalised to 1
+    expect(integral(dos.total, dos.total.densities)).toBeCloseTo(2 * nBands, 6)
+    expect(dos.bySpecies['Si']).toBeDefined()
+    expect(dos.projected['Si:s']).toBeDefined()
+    expect(dos.projected['Si:p']).toBeDefined()
+    expect(dos.projected['Si:s'].energies).toBe(dos.total.energies)
+    const sum = integral(dos.total, dos.projected['Si:s'].densities) + integral(dos.total, dos.projected['Si:p'].densities)
+    expect(sum).toBeCloseTo(integral(dos.bySpecies['Si'], dos.bySpecies['Si'].densities), 6)
+  })
+
+  it('computes spin-polarised FeO electronic DOS and PDOS', () => {
+    const bands = loadSample('FeO.bands').data.data as any
+    const pd = loadSample('FeO.pdos_bin').data.data as any
+    const structure = cellDataToStructure(loadSample('FeO.cell').data.data as any)
+    const dos = computeElectronicDos(bands, pd, structure)
+    expect(dos.total.spin_polarized).toBe(true)
+    expect(dos.total.densities.some((d) => d > 0)).toBe(true)
+    expect(dos.total.spin_down_densities?.some((d) => d > 0)).toBe(true)
+    expect(dos.bySpecies['Fe']).toBeDefined()
+    expect(dos.bySpecies['O']).toBeDefined()
+    expect(dos.projected['Fe:d'].spin_down_densities?.some((d) => d > 0)).toBe(true)
   })
 })

@@ -1,5 +1,5 @@
 import type { BandsData, PdosBinDataJs } from 'castep-outputs-wasm';
-import type { BaseBandStructure, Branch, ElectronicBandStructure, QPoint } from 'matterviz/spectral';
+import type { BaseBandStructure, Branch, ElectronicBandStructure, ElectronicDos, QPoint } from 'matterviz/spectral';
 import type { Crystal } from 'matterviz/structure';
 import type { ParsedFileEntry } from '../types';
 import { stripSpeciesTag } from './structure';
@@ -51,6 +51,8 @@ export interface BandsForMatterviz {
   /** Fermi level in eV (mean over channels); pass as `fermi_level`. */
   fermiLevel?: number;
   summary: BandsSummary;
+  /** True when the k-points form a mesh (e.g. an SCF grid) rather than a band path. */
+  isMesh: boolean;
 }
 
 const sub = (a: Vec3, b: Vec3): Vec3 => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
@@ -426,6 +428,7 @@ export function bandsDataToMatterviz(bands: BandsData, cellLabels?: CellKpointLa
     bandStructure,
     bandStructs: { CASTEP: bandStructure },
     fermiLevel: fermiMean,
+    isMesh: path.isMesh,
     summary: {
       fermiEnergyEv: fermiMean,
       fermiEnergiesEv,
@@ -542,4 +545,123 @@ export function buildPdosProjections(
   };
 
   return { options, getWidths };
+}
+
+export interface ElectronicDosResult {
+  total: ElectronicDos;
+  /** Projected DOS keyed by `projectionDosKey` (e.g. 'Fe', 'Fe:d', 'O:p'). */
+  projected: Record<string, ElectronicDos>;
+  /** Species-level projected DOS keyed by element symbol (e.g. 'Fe', 'O'). */
+  bySpecies: Record<string, ElectronicDos>;
+}
+
+/** Key of a projection in `ElectronicDosResult.projected`: `Fe` for a species, `Fe:d` for an orbital. */
+export function projectionDosKey(option: ProjectionOption): string {
+  return option.species && option.orbital ? `${option.species}:${option.orbital}` : option.id;
+}
+
+/**
+ * Electronic DOS from `.bands` eigenvalues, tent-binned (linear split between the two nearest grid
+ * points) onto a uniform grid in eV so MatterViz's Gaussian `sigma` smearing gives smooth curves.
+ * With `pdos`, projected DOS on the same grid weights each state by its orbital projection.
+ */
+export function computeElectronicDos(
+  bands: BandsData,
+  pdos?: PdosBinDataJs | null,
+  structure?: Crystal | null,
+  nGrid = 500,
+): ElectronicDosResult {
+  const kpoints = usableBandKpoints(bands);
+  const spinPolarized = kpoints.some((k) => k.spin_comp) || (bands.spin_components ?? 1) > 1;
+  const nk = kpoints.length;
+
+  const rawWeights = kpoints.map((k) => (Number.isFinite(k.weight) && k.weight > 0 ? k.weight : 0));
+  const weightSum = rawWeights.reduce((a, b) => a + b, 0);
+  const kWeights = weightSum > 0 ? rawWeights.map((w) => w / weightSum) : rawWeights.map(() => 1 / Math.max(nk, 1));
+
+  const channels: number[][][] = []; // [spin][kpt] -> eigenvalues in eV
+  const pick = (k: (typeof kpoints)[number], spin: number) =>
+    (spinPolarized ? (spin === 0 ? (k.spin_comp ? k.band_up : k.band) : k.band_down) : k.band) ?? [];
+  for (let spin = 0; spin < (spinPolarized ? 2 : 1); spin++) {
+    channels.push(kpoints.map((k) => pick(k, spin).map((e) => e * HARTREE_TO_EV)));
+  }
+
+  let minE = Infinity;
+  let maxE = -Infinity;
+  for (const ch of channels) {
+    for (const eigs of ch) {
+      for (const e of eigs) {
+        if (e < minE) minE = e;
+        if (e > maxE) maxE = e;
+      }
+    }
+  }
+  if (!Number.isFinite(minE)) [minE, maxE] = [0, 0];
+
+  const e0 = minE - 0.5;
+  const n = Math.max(2, Math.floor(nGrid));
+  const dE = (maxE + 0.5 - e0) / (n - 1);
+  const energies = Array.from({ length: n }, (_, i) => e0 + i * dE);
+
+  const fermiEnergiesEv = (bands.fermi_energy ?? []).map((e) => e * HARTREE_TO_EV);
+  const efermi = fermiEnergiesEv.length
+    ? fermiEnergiesEv.reduce((s, x) => s + x, 0) / fermiEnergiesEv.length
+    : undefined;
+
+  const degeneracy = spinPolarized ? 1 : 2;
+  const makeDos = (up: Float64Array, down?: Float64Array): ElectronicDos => ({
+    type: 'electronic',
+    energy_unit: 'eV',
+    energies,
+    densities: Array.from(up),
+    ...(down ? { spin_down_densities: Array.from(down) } : {}),
+    spin_polarized: spinPolarized,
+    efermi,
+  });
+
+  const projections = pdos ? buildPdosProjections(bands, pdos, structure) : null;
+  const hasDownPdos = spinPolarized && (pdos?.num_spins ?? 1) > 1;
+  const series = (projections?.options ?? []).map((option) => ({
+    option,
+    widths: [0, 1].map((spin) => (spin === 0 || hasDownPdos ? projections!.getWidths(option.id, spin) : null)),
+    up: new Float64Array(n),
+    down: new Float64Array(n),
+  }));
+  const totalUp = new Float64Array(n);
+  const totalDown = new Float64Array(n);
+
+  channels.forEach((ch, spin) => {
+    const target = spin === 0 ? totalUp : totalDown;
+    ch.forEach((eigs, ik) => {
+      const factor = (kWeights[ik] * degeneracy) / dE;
+      eigs.forEach((e, ib) => {
+        const pos = (e - e0) / dE;
+        const i = Math.min(Math.max(Math.floor(pos), 0), n - 2);
+        const t = Math.min(Math.max(pos - i, 0), 1);
+        target[i] += factor * (1 - t);
+        target[i + 1] += factor * t;
+        for (const sr of series) {
+          const w = sr.widths[spin]?.[ib]?.[ik] ?? 0;
+          if (!w) continue;
+          const out = spin === 0 ? sr.up : sr.down;
+          out[i] += factor * (1 - t) * w;
+          out[i + 1] += factor * t * w;
+        }
+      });
+    });
+  });
+
+  const projected: Record<string, ElectronicDos> = {};
+  const bySpecies: Record<string, ElectronicDos> = {};
+  for (const sr of series) {
+    const dos = makeDos(sr.up, spinPolarized ? sr.down : undefined);
+    projected[projectionDosKey(sr.option)] = dos;
+    if (!sr.option.orbital && sr.option.species) bySpecies[sr.option.species] = dos;
+  }
+
+  return {
+    total: makeDos(totalUp, spinPolarized ? totalDown : undefined),
+    projected,
+    bySpecies,
+  };
 }

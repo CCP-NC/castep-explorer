@@ -1,32 +1,57 @@
 <script lang="ts">
-  import { Bands } from 'matterviz/spectral';
-  import type { BaseBandStructure } from 'matterviz/spectral';
+  import { BandsAndDos } from 'matterviz/spectral';
+  import type { BaseBandStructure, DosData } from 'matterviz/spectral';
   import type { BandsData, PdosBinDataJs } from 'castep-outputs-wasm';
-  import { bandsDataToMatterviz, buildPdosProjections, cellLabelsFromFiles } from '../adapters/bands';
+  import {
+    bandsDataToMatterviz,
+    buildPdosProjections,
+    cellLabelsFromFiles,
+    computeElectronicDos,
+    projectionDosKey,
+  } from '../adapters/bands';
   import type { PdosProjections } from '../adapters/bands';
   import type { SeedGroup } from '../types';
   import { structureFromGroup } from './StructureView.svelte';
 
   let { group }: { group: SeedGroup } = $props();
 
-  const entry = $derived(group.files.find((f) => f.format === 'bands' && f.status === 'ready'));
   const pdosEntry = $derived(group.files.find((f) => f.format === 'pdos_bin' && f.status === 'ready' && f.parsed));
+  const crystal = $derived(structureFromGroup(group)?.crystal ?? null);
 
-  const result = $derived.by(() => {
-    if (!entry?.parsed) return null;
+  const adapted = $derived.by(() => {
+    const entries = group.files.filter((f) => f.format === 'bands' && f.status === 'ready' && f.parsed);
+    if (!entries.length) return null;
     try {
       const cellLabels = cellLabelsFromFiles(group.files);
-      return { ok: true as const, data: bandsDataToMatterviz(entry.parsed as BandsData, cellLabels) };
+      const all = entries.map((e) => ({
+        data: e.parsed as BandsData,
+        adapted: bandsDataToMatterviz(e.parsed as BandsData, cellLabels),
+      }));
+      // A k-path file drives the bands panel and a k-mesh file the DOS; one file serves both.
+      const path = all.find((x) => !x.adapted.isMesh) ?? all[0];
+      const mesh = all.find((x) => x.adapted.isMesh) ?? path;
+      return { ok: true as const, path, mesh };
     } catch (err) {
       return { ok: false as const, error: err instanceof Error ? err.message : String(err) };
     }
   });
 
+  const result = $derived(adapted?.ok ? { ok: true as const, data: adapted.path.adapted } : adapted);
+
   const projections = $derived.by((): PdosProjections | null => {
-    if (!entry?.parsed || !pdosEntry) return null;
+    if (!adapted?.ok || !pdosEntry) return null;
     try {
-      const crystal = structureFromGroup(group)?.crystal ?? null;
-      return buildPdosProjections(entry.parsed as BandsData, pdosEntry.parsed as PdosBinDataJs, crystal);
+      return buildPdosProjections(adapted.path.data, pdosEntry.parsed as PdosBinDataJs, crystal);
+    } catch {
+      return null;
+    }
+  });
+
+  const dosResult = $derived.by(() => {
+    if (!adapted?.ok) return null;
+    try {
+      const pdos = pdosEntry ? (pdosEntry.parsed as PdosBinDataJs) : null;
+      return computeElectronicDos(adapted.mesh.data, pdos, crystal);
     } catch {
       return null;
     }
@@ -57,6 +82,21 @@
     return Object.fromEntries(entries);
   });
 
+  const dosRecords = $derived.by((): Record<string, DosData> => {
+    if (!dosResult) return {};
+    const { total, bySpecies, projected } = dosResult;
+    if (activeIds.length === 0) {
+      return Object.keys(bySpecies).length ? { Total: total, ...bySpecies } : { Total: total };
+    }
+    const chosen: Record<string, DosData> = {};
+    for (const id of activeIds) {
+      const option = projections?.options.find((o) => o.id === id);
+      const dos = option && projected[projectionDosKey(option)];
+      if (option && dos) chosen[option.label] = dos;
+    }
+    return { Total: total, ...chosen };
+  });
+
   function toggle(id: string) {
     selected = selected.includes(id) ? selected.filter((x) => x !== id) : [...selected, id];
   }
@@ -69,10 +109,10 @@
   };
 </script>
 
-{#if !entry}
+{#if !adapted}
   <div class="empty">No .bands file in this seed.</div>
-{:else if result && !result.ok}
-  <div class="banner banner-error">Could not read band structure: {result.error}</div>
+{:else if !adapted.ok}
+  <div class="banner banner-error">Could not read band structure: {adapted.error}</div>
 {:else if result?.ok}
   {@const s = result.data.summary}
   <div class="stats">
@@ -130,17 +170,32 @@
   {/if}
 
   <div class="viewer bands-viewer">
-    <Bands
+    <BandsAndDos
       band_structs={bandStructs}
+      doses={dosRecords}
+      structure={crystal ?? undefined}
       fermi_level={result.data.fermiLevel}
-      ribbon_config={{ opacity: 0.45, max_width: 8, scale: ribbonScale }}
+      shared_y_axis
+      sync_y_zoom
+      bands_props={{
+        show_gap_annotation: true,
+        show_controls: true,
+        ribbon_config: { opacity: 0.45, max_width: 8, scale: ribbonScale },
+      }}
+      dos_props={{
+        sigma: 0.15,
+        show_controls: true,
+        spin_mode: s.spinPolarized ? 'mirror' : null,
+        y_axis: { label: '' },
+      }}
     />
   </div>
 {/if}
 
 <style>
   .bands-viewer {
-    height: 520px;
+    min-height: 560px;
+    height: 640px;
     padding: 8px;
   }
 

@@ -34,27 +34,27 @@
 
   let selected = $state<string[]>([]);
   let ribbonScale = $state(1);
-  let spinIdx = $state(0);
 
   const activeIds = $derived(selected.filter((id) => projections?.options.some((o) => o.id === id)));
-  const hasSpinChoice = $derived(
-    !!result?.ok && result.data.summary.spinPolarized && ((pdosEntry?.parsed as PdosBinDataJs | undefined)?.num_spins ?? 1) > 1,
-  );
-  const spin = $derived(hasSpinChoice ? spinIdx : 0);
 
   const bandStructs = $derived.by((): Record<string, BaseBandStructure> => {
     if (!result?.ok) return {};
     const { bandStructure, bandStructs } = result.data;
     if (!projections || activeIds.length === 0) return bandStructs;
     const down = bandStructure.spin_down_bands;
-    const { spin_down_bands: _unused, ...rest } = bandStructure;
-    const base = spin === 1 && down ? { ...rest, bands: down } : bandStructure;
-    return Object.fromEntries(
-      activeIds.map((id) => [
-        projections.options.find((o) => o.id === id)?.label ?? id,
-        { ...base, band_widths: projections.getWidths(id, spin) },
-      ]),
-    );
+    const { spin_down_bands: _unused, ...upOnly } = bandStructure;
+    const entries: Array<[string, BaseBandStructure]> = [];
+    const hasDownPdos = ((pdosEntry?.parsed as PdosBinDataJs | undefined)?.num_spins ?? 1) > 1;
+    for (const id of activeIds) {
+      const label = projections.options.find((o) => o.id === id)?.label ?? id;
+      if (down && hasDownPdos) {
+        entries.push([`${label} (↑)`, { ...upOnly, band_widths: projections.getWidths(id, 0) }]);
+        entries.push([`${label} (↓)`, { ...upOnly, bands: down, band_widths: projections.getWidths(id, 1) }]);
+      } else {
+        entries.push([label, { ...bandStructure, band_widths: projections.getWidths(id, 0) }]);
+      }
+    }
+    return Object.fromEntries(entries);
   });
 
   function toggle(id: string) {
@@ -122,15 +122,6 @@
           <span>Width</span>
           <input type="range" min="0.5" max="2.5" step="0.1" bind:value={ribbonScale} />
           <span class="scale-value">{ribbonScale.toFixed(1)}×</span>
-        </label>
-      {/if}
-      {#if hasSpinChoice}
-        <label class="field">
-          <span>Spin</span>
-          <select bind:value={spinIdx}>
-            <option value={0}>↑ up</option>
-            <option value={1}>↓ down</option>
-          </select>
         </label>
       {/if}
     </div>
@@ -217,12 +208,5 @@
   .small {
     padding: 2px 10px;
     font-size: 12px;
-  }
-
-  select {
-    padding: 2px 6px;
-    border-radius: 6px;
-    border: 1px solid var(--border);
-    background: var(--surface-2);
   }
 </style>

@@ -255,3 +255,38 @@ export function phononDataToMatterviz(
     },
   };
 }
+
+export type SupercellSuggestion =
+  | { kind: 'ok'; supercell: Vec3; atoms: number }
+  | { kind: 'too_large'; supercell: Vec3; atoms: number }
+  | { kind: 'incommensurate' };
+
+/**
+ * Smallest diagonal supercell `[na, nb, nc]` in which a phonon mode at fractional `q` is periodic
+ * (`n_i * q_i` is an integer within `tol`), capped at `maxAxis` / `maxCells` / `maxAtoms` so the
+ * 3D viewer stays responsive.
+ */
+export function suggestCommensurateSupercell(
+  q: Vec3,
+  nAtoms: number,
+  { maxSearch = 12, maxAxis = 6, maxCells = 36, maxAtoms = 240, tol = 1e-3 } = {},
+): SupercellSuggestion {
+  const mults: number[] = [];
+  for (const qi of q) {
+    let found = 0;
+    for (let n = 1; n <= maxSearch; n++) {
+      if (Math.abs(n * qi - Math.round(n * qi)) < tol) {
+        found = n;
+        break;
+      }
+    }
+    if (found === 0) return { kind: 'incommensurate' };
+    mults.push(found);
+  }
+  const supercell = mults as Vec3;
+  const cells = supercell[0] * supercell[1] * supercell[2];
+  const atoms = cells * Math.max(1, nAtoms);
+  const reasonable =
+    Math.max(...supercell) <= maxAxis && cells <= maxCells && atoms <= maxAtoms;
+  return { kind: reasonable ? 'ok' : 'too_large', supercell, atoms };
+}

@@ -17,7 +17,7 @@
     SpectrumKind,
   } from 'matterviz/spectral'
   import { cellLabelsFromFiles } from '../adapters/bands'
-  import { phononDataToMatterviz } from '../adapters/phonon'
+  import { phononDataToMatterviz, suggestCommensurateSupercell } from '../adapters/phonon'
   import type { PhononForMatterviz } from '../adapters/phonon'
   import { CM1_TO_THZ } from '../adapters/units'
   import type { ParsedFileEntry, SeedGroup } from '../types'
@@ -115,9 +115,30 @@
   let units = $state<FrequencyUnit>('cm^-1')
   let thermalEnergyUnit = $state<'eV' | 'kJ/mol'>('kJ/mol')
   let selection = $state<PhononModeSelection | undefined>(undefined)
+  let supercell = $state<[number, number, number]>([2, 2, 2])
+  let autoFitSupercell = $state(true)
   let irKind = $state<SpectrumKind>('ir')
   $effect(() => {
     if (summary && !summary.hasIr && summary.hasRaman) irKind = 'raman'
+  })
+
+  const activeQpoint = $derived.by(() => {
+    if (!data?.modeData.qpoints.length) return null
+    const idx = selection?.qpoint_idx ?? summary?.gammaQpointIdx ?? 0
+    return data.modeData.qpoints[idx] ?? data.modeData.qpoints[0] ?? null
+  })
+
+  const supercellSuggestion = $derived.by(() => {
+    if (!activeQpoint || !summary) return null
+    return suggestCommensurateSupercell(activeQpoint.q_position, summary.nAtoms)
+  })
+
+  $effect(() => {
+    if (!autoFitSupercell || supercellSuggestion?.kind !== 'ok') return
+    const [a, b, c] = supercellSuggestion.supercell
+    if (supercell[0] !== a || supercell[1] !== b || supercell[2] !== c) {
+      supercell = [a, b, c]
+    }
   })
 
   const minThz = $derived(summary?.minFrequencyCm1 !== undefined ? summary.minFrequencyCm1 * CM1_TO_THZ : undefined)
@@ -251,12 +272,34 @@
             {/if}
           </div>
         {:else if activeTab === 'modes'}
-          <p class="hint muted small">
-            Click a point on the dispersion plot to select a mode and watch the atoms vibrate. Use the controls to
-            change amplitude, supercell and displacement arrows.
-          </p>
+          <div class="mode-bar">
+            <label class="auto-fit">
+              <input type="checkbox" bind:checked={autoFitSupercell} />
+              <span>Auto-fit periodic supercell</span>
+            </label>
+            {#if supercellSuggestion?.kind === 'ok'}
+              {@const s = supercellSuggestion.supercell}
+              {@const matches = supercell[0] === s[0] && supercell[1] === s[1] && supercell[2] === s[2]}
+              <button
+                type="button"
+                class="fit-btn"
+                disabled={matches}
+                onclick={() => (supercell = [...s] as [number, number, number])}
+              >
+                Fit {s.join('×')} ({supercellSuggestion.atoms} atoms)
+              </button>
+            {:else if supercellSuggestion?.kind === 'too_large'}
+              <span class="muted small">
+                Periodic supercell {supercellSuggestion.supercell.join('×')} ({supercellSuggestion.atoms} atoms) is too large; keeping {supercell.join('×')}.
+              </span>
+            {:else if supercellSuggestion?.kind === 'incommensurate'}
+              <span class="muted small">
+                q = ({activeQpoint?.q_position.map((x) => x.toFixed(3)).join(', ')}) is not periodic in a small supercell; keeping {supercell.join('×')}.
+              </span>
+            {/if}
+          </div>
           <div class="viz tall">
-            <PhononModeExplorer phonons={data.dataset} bind:selection style="height: 100%" />
+            <PhononModeExplorer phonons={data.dataset} bind:selection bind:supercell style="height: 100%" />
           </div>
         {:else if activeTab === 'ir_raman' && data.spectrum}
           <p class="hint muted small">
@@ -463,6 +506,39 @@
   .hint {
     margin: 0 0 8px;
     line-height: 1.4;
+  }
+  .mode-bar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 10px 14px;
+    margin-bottom: 8px;
+    font-size: 12px;
+  }
+  .auto-fit {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    cursor: pointer;
+    user-select: none;
+  }
+  .fit-btn {
+    padding: 3px 10px;
+    border-radius: 6px;
+    border: 1px solid var(--border);
+    background: var(--surface-2);
+    color: var(--text);
+    font-size: 12px;
+    font-family: var(--font-mono);
+    cursor: pointer;
+  }
+  .fit-btn:hover:not(:disabled) {
+    border-color: var(--accent);
+    color: var(--accent);
+  }
+  .fit-btn:disabled {
+    opacity: 0.55;
+    cursor: default;
   }
   .thermal-controls {
     display: flex;

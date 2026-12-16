@@ -1,5 +1,6 @@
 import init, { parseAuto, parseCastep, MdGeomReader } from 'castep-outputs-wasm';
 import type { Diagnostic, GridDataJs, MdGeomFrame, PdosBinDataJs } from 'castep-outputs-wasm';
+import wasmUrl from '../../../../crates/castep-outputs-wasm/pkg/castep_outputs_wasm_bg.wasm?url';
 import { extractSeedAndExt } from '../seed-grouper';
 
 export interface ParseRequest {
@@ -17,7 +18,7 @@ export type ParseResponse =
 
 const PROGRESS_EVERY = 25;
 
-const ready = init();
+const ready = init(wasmUrl);
 
 function post(message: ParseResponse, transfer: Transferable[] = []): void {
   self.postMessage(message, transfer);

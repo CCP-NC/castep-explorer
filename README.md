@@ -1,4 +1,7 @@
-# castep-outputs (Rust + WebAssembly)
+# castep-outputs (Rust + WebAssembly) & CASTEP Explorer
+
+> [!WARNING]
+> **Experimental / Vibe-Coded Port:** This repository is an experiment in vibe-coding a Rust/WebAssembly port of `castep_outputs` and a browser-based CASTEP explorer. It has **not** yet undergone full scientific or numerical verification and should be treated as experimental software — **use at your own risk** and verify any results against established tools until proper verification is complete.
 
 Fast, panic-free parsers for [CASTEP](http://www.castep.org) output files, usable from
 Rust, the command line, and JavaScript / TypeScript (browser, Web Worker, Node, Bun, Deno)
@@ -22,6 +25,7 @@ through WebAssembly.
 | `crates/castep-outputs` | Pure, IO-agnostic Rust core. No `wasm-bindgen`/`clap`/`pyo3` by default. |
 | `crates/castep-outputs-wasm` | `wasm-bindgen` + `tsify` bindings and the universal ESM wrapper. |
 | `crates/castep-outputs-cli` | `castep-outputs <file>` → JSON on stdout. |
+| `explorer` | Experimental web-based CASTEP explorer built with Svelte 5, `matterviz`, and `castep-outputs-wasm`. |
 
 The core crate's optional `tsify` feature (enabled only by the WASM crate) generates TypeScript
 definitions for the data types.

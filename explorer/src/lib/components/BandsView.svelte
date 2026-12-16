@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { BandsAndDos } from 'matterviz/spectral';
+  import { Bands, BandsAndDos, Dos } from 'matterviz/spectral';
   import type { BaseBandStructure, DosData } from 'matterviz/spectral';
   import type { BandsData, PdosBinDataJs } from 'castep-outputs-wasm';
   import {
@@ -15,7 +15,9 @@
 
   let { group }: { group: SeedGroup } = $props();
 
-  const pdosEntry = $derived(group.files.find((f) => f.format === 'pdos_bin' && f.status === 'ready' && f.parsed));
+  const pdosEntries = $derived(
+    group.files.filter((f) => f.format === 'pdos_bin' && f.status === 'ready' && f.parsed),
+  );
   const crystal = $derived(structureFromGroup(group)?.crystal ?? null);
 
   const adapted = $derived.by(() => {
@@ -24,33 +26,50 @@
     try {
       const cellLabels = cellLabelsFromFiles(group.files);
       const all = entries.map((e) => ({
+        filename: e.filename,
         data: e.parsed as BandsData,
         adapted: bandsDataToMatterviz(e.parsed as BandsData, cellLabels),
       }));
-      // A k-path file drives the bands panel and a k-mesh file the DOS; one file serves both.
-      const path = all.find((x) => !x.adapted.isMesh) ?? all[0];
-      const mesh = all.find((x) => x.adapted.isMesh) ?? path;
+      // A k-path file drives Bands; only a true k-mesh file drives DOS (never fabricate DOS from a 1D path).
+      const path = all.find((x) => !x.adapted.isMesh) ?? null;
+      const mesh = all.find((x) => x.adapted.isMesh) ?? null;
       return { ok: true as const, path, mesh };
     } catch (err) {
       return { ok: false as const, error: err instanceof Error ? err.message : String(err) };
     }
   });
 
-  const result = $derived(adapted?.ok ? { ok: true as const, data: adapted.path.adapted } : adapted);
+  const primary = $derived(adapted?.ok ? (adapted.path ?? adapted.mesh) : null);
+
+  const pathPdosEntry = $derived.by(() => {
+    if (!adapted?.ok || !adapted.path || !pdosEntries.length) return null;
+    const nk = adapted.path.adapted.summary.nKpoints;
+    return (
+      pdosEntries.find((f) => (f.parsed as PdosBinDataJs).num_kpoints === nk) ??
+      pdosEntries.find((f) => !/[-_]dos\.pdos_bin$/i.test(f.filename)) ??
+      null
+    );
+  });
+
+  const meshPdosEntry = $derived.by(() => {
+    if (!adapted?.ok || !adapted.mesh || !pdosEntries.length) return null;
+    const nk = adapted.mesh.adapted.summary.nKpoints;
+    return pdosEntries.find((f) => (f.parsed as PdosBinDataJs).num_kpoints === nk) ?? null;
+  });
 
   const projections = $derived.by((): PdosProjections | null => {
-    if (!adapted?.ok || !pdosEntry) return null;
+    if (!adapted?.ok || !adapted.path || !pathPdosEntry) return null;
     try {
-      return buildPdosProjections(adapted.path.data, pdosEntry.parsed as PdosBinDataJs, crystal);
+      return buildPdosProjections(adapted.path.data, pathPdosEntry.parsed as PdosBinDataJs, crystal);
     } catch {
       return null;
     }
   });
 
   const dosResult = $derived.by(() => {
-    if (!adapted?.ok) return null;
+    if (!adapted?.ok || !adapted.mesh) return null;
     try {
-      const pdos = pdosEntry ? (pdosEntry.parsed as PdosBinDataJs) : null;
+      const pdos = meshPdosEntry ? (meshPdosEntry.parsed as PdosBinDataJs) : null;
       return computeElectronicDos(adapted.mesh.data, pdos, crystal);
     } catch {
       return null;
@@ -63,13 +82,13 @@
   const activeIds = $derived(selected.filter((id) => projections?.options.some((o) => o.id === id)));
 
   const bandStructs = $derived.by((): Record<string, BaseBandStructure> => {
-    if (!result?.ok) return {};
-    const { bandStructure, bandStructs } = result.data;
+    if (!adapted?.ok || !adapted.path) return {};
+    const { bandStructure, bandStructs } = adapted.path.adapted;
     if (!projections || activeIds.length === 0) return bandStructs;
     const down = bandStructure.spin_down_bands;
     const { spin_down_bands: _unused, ...upOnly } = bandStructure;
     const entries: Array<[string, BaseBandStructure]> = [];
-    const hasDownPdos = ((pdosEntry?.parsed as PdosBinDataJs | undefined)?.num_spins ?? 1) > 1;
+    const hasDownPdos = ((pathPdosEntry?.parsed as PdosBinDataJs | undefined)?.num_spins ?? 1) > 1;
     for (const id of activeIds) {
       const label = projections.options.find((o) => o.id === id)?.label ?? id;
       if (down && hasDownPdos) {
@@ -113,8 +132,8 @@
   <div class="empty">No .bands file in this seed.</div>
 {:else if !adapted.ok}
   <div class="banner banner-error">Could not read band structure: {adapted.error}</div>
-{:else if result?.ok}
-  {@const s = result.data.summary}
+{:else if primary}
+  {@const s = primary.adapted.summary}
   <div class="stats">
     <div class="stat">
       <div class="stat-label">Fermi energy</div>
@@ -133,7 +152,12 @@
     </div>
     <div class="stat">
       <div class="stat-label">k-points</div>
-      <div class="stat-value">{s.nKpoints}</div>
+      <div class="stat-value">
+        {s.nKpoints}
+        {#if adapted.path && adapted.mesh}
+          <span class="muted small">({adapted.mesh.adapted.summary.nKpoints} DOS)</span>
+        {/if}
+      </div>
     </div>
     <div class="stat">
       <div class="stat-label">Bands</div>
@@ -141,7 +165,7 @@
     </div>
   </div>
 
-  {#if pdosEntry && projections && projections.options.length > 0}
+  {#if adapted.path && pathPdosEntry && projections && projections.options.length > 0}
     <div class="projection-bar">
       <span class="projection-title">Orbital Projection (Fatbands)</span>
       <div class="chips" role="group" aria-label="Orbital projections">
@@ -165,37 +189,54 @@
         </label>
       {/if}
     </div>
-  {:else if pdosEntry && !projections}
+  {:else if adapted.path && pathPdosEntry && !projections}
     <div class="banner banner-warning">Could not match the .pdos_bin projections to this band structure.</div>
   {/if}
 
   <div class="viewer bands-viewer">
-    <BandsAndDos
-      band_structs={bandStructs}
-      doses={dosRecords}
-      structure={crystal ?? undefined}
-      fermi_level={result.data.fermiLevel}
-      shared_y_axis
-      sync_y_zoom
-      bands_props={{
-        show_gap_annotation: true,
-        show_controls: true,
-        ribbon_config: { opacity: 0.45, max_width: 8, scale: ribbonScale },
-      }}
-      dos_props={{
-        sigma: 0.15,
-        show_controls: true,
-        spin_mode: s.spinPolarized ? 'mirror' : null,
-        y_axis: { label: '' },
-      }}
-    />
+    {#if adapted.path && dosResult}
+      <BandsAndDos
+        band_structs={bandStructs}
+        doses={dosRecords}
+        fermi_level={adapted.path.adapted.fermiLevel}
+        shared_y_axis
+        sync_y_zoom
+        bands_props={{
+          show_gap_annotation: true,
+          show_controls: true,
+          ribbon_config: { opacity: 0.45, max_width: 8, scale: ribbonScale },
+        }}
+        dos_props={{
+          sigma: 0.05,
+          show_controls: true,
+          spin_mode: s.spinPolarized ? 'mirror' : null,
+          y_axis: { label: '' },
+        }}
+      />
+    {:else if adapted.path}
+      <Bands
+        band_structs={bandStructs}
+        fermi_level={adapted.path.adapted.fermiLevel}
+        show_gap_annotation
+        show_controls
+        ribbon_config={{ opacity: 0.45, max_width: 8, scale: ribbonScale }}
+      />
+    {:else if dosResult}
+      <Dos
+        doses={dosRecords}
+        fermi_level={adapted.mesh?.adapted.fermiLevel}
+        sigma={0.05}
+        show_controls
+        spin_mode={s.spinPolarized ? 'mirror' : null}
+      />
+    {/if}
   </div>
 {/if}
 
 <style>
   .bands-viewer {
-    min-height: 560px;
-    height: 640px;
+    min-height: 540px;
+    height: 600px;
     padding: 8px;
   }
 

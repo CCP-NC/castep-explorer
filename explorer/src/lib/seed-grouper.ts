@@ -34,9 +34,9 @@ export const SAMPLE_BUNDLES: SampleBundle[] = [
   },
   {
     id: 'feo-bands',
-    label: 'FeO spin-polarised bands & PDOS',
-    description: 'Spin-polarised band structure with Fe/O orbital projections',
-    files: ['FeO.bands', 'FeO.pdos_bin', 'FeO.cell', 'FeO.param', 'FeO.castep'],
+    label: 'FeO spin-polarised bands & DOS',
+    description: 'Spin-polarised band structure, Fe/O orbital projections and k-mesh DOS',
+    files: ['FeO.bands', 'FeO-dos.bands', 'FeO.pdos_bin', 'FeO.cell', 'FeO.param', 'FeO.castep'],
   },
   {
     id: 'graphite-bands',
@@ -69,7 +69,14 @@ export const sampleUrl = (file: string): string => `${import.meta.env.BASE_URL}s
 export function extractSeedAndExt(filename: string): { seed: string; ext: string } {
   const dot = filename.lastIndexOf('.');
   if (dot <= 0) return { seed: filename, ext: '' };
-  return { seed: filename.slice(0, dot), ext: filename.slice(dot + 1).toLowerCase() };
+  let seed = filename.slice(0, dot);
+  const ext = filename.slice(dot + 1).toLowerCase();
+  if ((ext === 'bands' || ext === 'pdos_bin') && /[-_]dos$/i.test(seed)) {
+    seed = seed.replace(/[-_]dos$/i, '');
+  } else if (ext === 'cell' && /-out$/i.test(seed)) {
+    seed = seed.replace(/-out$/i, '');
+  }
+  return { seed, ext };
 }
 
 export function detectFormat(filename: string): CastepFormat | 'unknown' {

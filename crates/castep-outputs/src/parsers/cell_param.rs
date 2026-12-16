@@ -402,7 +402,7 @@ fn parse_document<R: BufRead>(r: &mut LineReader<R>, kind: Kind) -> Result<CellD
                     None => r.warn(msg),
                 }
             }
-        } else if let Some((key, value)) = parse_kv(code) {
+        } else if let Some((key, value)) = parse_kv(code.trim()) {
             match value {
                 Some(v) => {
                     data.params.insert(key, v);

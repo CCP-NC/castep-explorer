@@ -26,7 +26,7 @@ through WebAssembly.
 The core crate's optional `tsify` feature (enabled only by the WASM crate) generates TypeScript
 definitions for the data types.
 
-## Supported formats (23)
+## Supported formats (24)
 
 | Extension | JS export | Notes |
 |---|---|---|
@@ -36,6 +36,7 @@ definitions for the data types.
 | `.bands` `.phonon` `.phonon_dos` `.efield` `.tddft` `.ts` `.hug` `.xrd_sf` `.elastic` `.magres` `.epme` `.err` | `parseBands` `parsePhonon` `parsePhononDos` `parseEfield` `parseTddft` `parseTs` `parseHug` `parseXrdSf` `parseElastic` `parseMagres` `parseEpme` `parseErr` | |
 | `.den_fmt` `.pot_fmt` `.elf_fmt` `.chdiff_fmt` | `parseDenFmt` `parsePotFmt` `parseElfFmt` `parseChdiffFmt` | flat grids, `Float64Array` in JS |
 | `.cst_esp` `.epme_bin` | `parseCstEsp` `parseEpmeBin` | Fortran unformatted binary |
+| `.pdos_bin` | `parsePdosBin` | Fortran unformatted binary; flat `weights`, `Float64Array` in JS |
 | any | `parseAuto(filename, input)` | dispatch on extension |
 
 Where this port deliberately differs from upstream (schema normalisation, upstream defects not

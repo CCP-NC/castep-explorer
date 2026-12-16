@@ -62,6 +62,10 @@ pub struct MdGeomFrame {
     /// Current stress tensor (`S` tag), as written in the file.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stress: Option<ThreeByThreeMatrix>,
+    /// Convergence flags (`c` tag in `.geom` files, e.g. `0 F F F F <-- c`),
+    /// typically `[energy, force, displacement, stress]`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub converged: Option<Vec<bool>>,
     /// Per-ion data in order of first appearance in the frame.
     pub ions: Vec<MdGeomIon>,
 }
@@ -264,8 +268,21 @@ enum Entry {
         tag: String,
         value: ThreeVector,
     },
+    /// `<step> <T|F>... <-- c` convergence flags line in `.geom` files.
+    Convergence {
+        step: Option<f64>,
+        flags: Vec<bool>,
+    },
     /// A line that could not be read; the message becomes a warning.
     Invalid(String),
+}
+
+fn parse_fortran_bool(token: &str) -> Option<bool> {
+    match token {
+        "T" | "t" | ".TRUE." | ".true." | ".T." | ".t." => Some(true),
+        "F" | "f" | ".FALSE." | ".false." | ".F." | ".f." => Some(false),
+        _ => None,
+    }
 }
 
 impl Entry {
@@ -283,6 +300,23 @@ impl Entry {
             return Self::Invalid(format!("missing tag name in line: {}", line.trim()));
         };
         let tokens: Vec<&str> = body.split_whitespace().collect();
+        if tag == "c" {
+            let (step, flag_tokens) = match tokens.first().and_then(|t| parse_f64(t)) {
+                Some(n) => (Some(n), &tokens[1..]),
+                None => (None, tokens.as_slice()),
+            };
+            let flags: Option<Vec<bool>> =
+                flag_tokens.iter().map(|t| parse_fortran_bool(t)).collect();
+            return match flags {
+                Some(flags) if step.is_some() || !flags.is_empty() => {
+                    Self::Convergence { step, flags }
+                }
+                _ => Self::Invalid(format!(
+                    "could not read convergence flags in line: {}",
+                    line.trim()
+                )),
+            };
+        }
         if let [species, index, x, y, z] = tokens.as_slice() {
             if let (None, Some(index), Some(x), Some(y), Some(z)) = (
                 parse_f64(species),
@@ -321,6 +355,7 @@ struct FrameAcc {
     h: Vec<ThreeVector>,
     hv: Vec<ThreeVector>,
     s: Vec<ThreeVector>,
+    converged: Option<Vec<bool>>,
     ions: Vec<MdGeomIon>,
     ion_slots: BTreeMap<AtomIndex, usize>,
 }
@@ -337,6 +372,19 @@ impl FrameAcc {
                     return Some("unexpected untagged line in frame ignored".to_owned());
                 }
                 self.time = Some(time);
+                None
+            }
+            Entry::Convergence { step, flags } => {
+                if self.time.is_none() {
+                    self.time = step;
+                }
+                if !flags.is_empty() {
+                    let repeated = self.converged.is_some();
+                    self.converged = Some(flags);
+                    if repeated {
+                        return Some("repeated 'c' tag in frame; keeping the last".to_owned());
+                    }
+                }
                 None
             }
             Entry::Tag { tag, values } => self.add_tag(&tag, &values),
@@ -416,6 +464,7 @@ impl FrameAcc {
             lattice_vectors,
             lattice_velocity,
             stress,
+            converged: self.converged,
             ions: self.ions,
         };
         (frame, messages)

@@ -107,6 +107,12 @@ fn implied_index(n: usize, grid: [usize; 3]) -> [usize; 3] {
     [n % nx, (n / nx) % ny, n / nx / ny]
 }
 
+/// `[i, j, k]` (0-based) of the point at file position `n`, with `k` fastest.
+fn implied_index_z_fastest(n: usize, grid: [usize; 3]) -> [usize; 3] {
+    let [_, ny, nz] = grid;
+    [n / ny / nz, (n / nz) % ny, n % nz]
+}
+
 /// `<a> <b> <c>` tokens on a `fine FFT grid` line.
 fn parse_grid_line(line: &str) -> Option<[usize; 3]> {
     let toks: Vec<&str> = line.split_whitespace().collect();
@@ -237,6 +243,7 @@ fn parse_grid_reader<R: BufRead>(
         .collect();
     let ncols = columns.len();
     let mut npoints: usize = 0;
+    let mut z_fastest = false;
 
     while let Some(line) = r.next_line()? {
         if line.trim().is_empty() {
@@ -251,7 +258,15 @@ fn parse_grid_reader<R: BufRead>(
                 break;
             }
         };
-        let expected = implied_index(npoints, grid).map(|v| v.saturating_add(1));
+        if npoints == 1 && grid[2] > 1 && idx == [1, 1, 2] {
+            z_fastest = true;
+        }
+        let expected = if z_fastest {
+            implied_index_z_fastest(npoints, grid)
+        } else {
+            implied_index(npoints, grid)
+        }
+        .map(|v| v.saturating_add(1));
         if idx != expected {
             r.warn(format!(
                 "grid index {idx:?} out of order, expected {expected:?}; values kept in file order"
@@ -265,6 +280,16 @@ fn parse_grid_reader<R: BufRead>(
 
     let [nx, ny, nz] = grid;
     let total = nx.saturating_mul(ny).saturating_mul(nz);
+    if z_fastest && npoints == total {
+        for col in &mut columns {
+            let mut reordered = vec![0.0; total];
+            for (src, &v) in col.values.iter().enumerate() {
+                let [i, j, k] = implied_index_z_fastest(src, grid);
+                reordered[i + nx * (j + ny * k)] = v;
+            }
+            col.values = reordered;
+        }
+    }
     if npoints != total {
         r.info(format!(
             "found {npoints} data points for a {nx}x{ny}x{nz} grid ({total} points): data is sampled or truncated"

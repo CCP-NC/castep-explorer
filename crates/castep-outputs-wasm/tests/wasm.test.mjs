@@ -18,6 +18,7 @@ import init, {
   parseErr,
   parseMdGeom,
   parseParam,
+  parsePdosBin,
   parsePhonon,
   parsePhononDos,
 } from "../js/index.js";
@@ -526,12 +527,81 @@ test("pkg/castep_outputs_wasm.d.ts declares GridDataJs and every parse* function
   const main = await readPkg("castep_outputs_wasm.d.ts");
   assert.match(main, /export type GridDataJs/);
   assert.match(main, /export interface GridColumnJs/);
+  assert.match(main, /export type PdosBinDataJs/);
   const names = [
     "parseAuto", "parseBands", "parseCastep", "parseCell", "parseChdiffFmt", "parseCstEsp",
     "parseDenFmt", "parseElfFmt", "parseEpme", "parseEpmeBin", "parseErr", "parseMdGeom",
-    "parseParam", "parsePhonon", "parsePhononDos", "parsePotFmt",
+    "parseParam", "parsePdosBin", "parsePhonon", "parsePhononDos", "parsePotFmt",
   ];
   for (const name of names) {
     assert.match(main, new RegExp(`export function ${name}\\(`), name);
   }
+});
+
+// .pdos_bin: a small synthetic big-endian file built in memory.
+function fortranRecord(body) {
+  const out = new Uint8Array(body.length + 8);
+  const view = new DataView(out.buffer);
+  view.setUint32(0, body.length);
+  out.set(body, 4);
+  view.setUint32(4 + body.length, body.length);
+  return out;
+}
+const i32s = (...vals) => {
+  const b = new Uint8Array(vals.length * 4);
+  vals.forEach((v, i) => new DataView(b.buffer).setInt32(i * 4, v));
+  return b;
+};
+const f64s = (...vals) => {
+  const b = new Uint8Array(vals.length * 8);
+  vals.forEach((v, i) => new DataView(b.buffer).setFloat64(i * 8, v));
+  return b;
+};
+const concat = (parts) => {
+  const out = new Uint8Array(parts.reduce((n, p) => n + p.length, 0));
+  let at = 0;
+  for (const p of parts) { out.set(p, at); at += p.length; }
+  return out;
+};
+function syntheticPdosBin() {
+  const title = new Uint8Array(80).fill(32);
+  title.set(new TextEncoder().encode("wasm pdos"));
+  const parts = [
+    f64s(1.0), title, i32s(1), i32s(1), i32s(2), i32s(3),
+    i32s(1, 2), i32s(1, 1), i32s(0, 1),
+    concat([i32s(1), f64s(0.1, 0.2, 0.3)]),
+    i32s(1), i32s(2), f64s(0.5, 0.25), f64s(0.75, 0.125),
+  ].map(fortranRecord);
+  return concat(parts);
+}
+const expectedWeights = [0.5, 0.25, 0.75, 0.125, 0, 0];
+
+test("parsePdosBin: weights is a Float64Array, zero-padded", () => {
+  const out = parsePdosBin(syntheticPdosBin());
+  assert.deepEqual(out.warnings, []);
+  assert.equal(out.data.header, "wasm pdos");
+  assert.equal(out.data.num_kpoints, 1);
+  assert.deepEqual(out.data.num_eigenvalues, [2]);
+  assert.deepEqual(out.data.kpoints, [[0.1, 0.2, 0.3]]);
+  assert.ok(out.data.weights instanceof Float64Array);
+  assert.deepEqual(Array.from(out.data.weights), expectedWeights);
+});
+
+test("parseAuto: .pdos_bin returns a Float64Array of weights", () => {
+  const out = api.parseAuto("x.pdos_bin", syntheticPdosBin());
+  assert.equal(out.data.format, "pdos_bin");
+  assert.ok(out.data.data.weights instanceof Float64Array);
+  assert.deepEqual(Array.from(out.data.data.weights), expectedWeights);
+  assert.equal(out.data.data.header, "wasm pdos");
+});
+
+test("parsePdosBin: truncated input warns, strict mode throws, garbage throws", () => {
+  const bytes = syntheticPdosBin();
+  const cut = bytes.slice(0, bytes.length - 5);
+  const out = parsePdosBin(cut);
+  assert.equal(out.data.num_kpoints, 0);
+  assert.ok(out.data.weights instanceof Float64Array);
+  assert.ok(out.warnings.length > 0);
+  assert.throws(() => parsePdosBin(cut, { strict: true }));
+  assert.throws(() => parsePdosBin(new TextEncoder().encode("not fortran")));
 });

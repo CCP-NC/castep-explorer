@@ -270,9 +270,58 @@ grid_export!(
     castep_outputs::parsers::fmt_grid::parse_chdiff_fmt_bytes
 );
 
+#[wasm_bindgen(typescript_custom_section)]
+const PDOS_TS: &'static str = r#"
+/** Orbital projection weights with `weights` exposed as a flat `Float64Array`. */
+export type PdosBinDataJs = Omit<PdosBinData, "weights"> & { weights: Float64Array };
+"#;
+
+fn js_err() -> JsError {
+    JsError::new("failed to build result object")
+}
+
+fn set_weights(target: &JsValue, weights: &[f64]) -> Result<(), JsError> {
+    js_sys::Reflect::set(
+        target,
+        &JsValue::from_str("weights"),
+        &js_sys::Float64Array::from(weights),
+    )
+    .map(|_| ())
+    .map_err(|_| js_err())
+}
+
+/// Serialise `.pdos_bin` data with `weights` as a `Float64Array` (no per-element JS numbers).
+fn pdos_bin_to_js(
+    out: Result<ParseOutput<castep_outputs::bin_parsers::pdos_bin::PdosBinData>, ParseError>,
+) -> Result<JsValue, JsError> {
+    let mut out = out.map_err(|e| JsError::new(&e.to_string()))?;
+    let weights = std::mem::take(&mut out.data.weights);
+    let ser = serde_wasm_bindgen::Serializer::new().serialize_maps_as_objects(true);
+    let value = out
+        .serialize(&ser)
+        .map_err(|e| JsError::new(&format!("serialisation failed: {e}")))?;
+    let data = js_sys::Reflect::get(&value, &JsValue::from_str("data")).map_err(|_| js_err())?;
+    set_weights(&data, &weights)?;
+    Ok(value)
+}
+
+#[wasm_bindgen(
+    js_name = "parsePdosBin",
+    unchecked_return_type = "ParseOutput<PdosBinDataJs>"
+)]
+pub fn parse_pdos_bin(input: JsInput, options: Option<JsOptions>) -> Result<JsValue, JsError> {
+    let input = Input::from_js(&input)?;
+    let options = options_from_js(options)?;
+    pdos_bin_to_js(castep_outputs::bin_parsers::pdos_bin::parse_pdos_bin_bytes(
+        input.as_bytes(),
+        &options,
+    ))
+}
+
 /// Parse a file, choosing the format from `filename`'s extension.
 ///
-/// Volumetric grid formats return their columns as `Float64Array` (see `GridDataJs`).
+/// Volumetric grid formats return their columns as `Float64Array` (see `GridDataJs`), and
+/// `.pdos_bin` returns its `weights` as a `Float64Array` (see `PdosBinDataJs`).
 #[wasm_bindgen(
     js_name = "parseAuto",
     unchecked_return_type = "ParseOutput<ParsedFile>"
@@ -287,6 +336,10 @@ pub fn parse_auto(
     let mut out = parse_auto_bytes(filename, input.as_bytes(), &options)
         .map_err(|e| JsError::new(&e.to_string()))?;
     let columns = out.data.grid_mut().map(|g| std::mem::take(&mut g.columns));
+    let weights = out
+        .data
+        .pdos_bin_mut()
+        .map(|p| std::mem::take(&mut p.weights));
     let ser = serde_wasm_bindgen::Serializer::new().serialize_maps_as_objects(true);
     let value = out
         .serialize(&ser)
@@ -303,6 +356,12 @@ pub fn parse_auto(
             &JsValue::from(columns_to_js(&columns)?),
         )
         .map_err(|_| JsError::new("failed to build result object"))?;
+    }
+    if let Some(weights) = weights {
+        let get = |t: &JsValue, k: &str| {
+            js_sys::Reflect::get(t, &JsValue::from_str(k)).map_err(|_| js_err())
+        };
+        set_weights(&get(&get(&value, "data")?, "data")?, &weights)?;
     }
     Ok(value)
 }

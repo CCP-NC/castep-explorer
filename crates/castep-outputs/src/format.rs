@@ -30,11 +30,12 @@ pub enum FileFormat {
     ChdiffFmt,
     CstEsp,
     EpmeBin,
+    PdosBin,
 }
 
 impl FileFormat {
-    /// All 23 formats.
-    pub const ALL: [FileFormat; 23] = [
+    /// All 24 formats.
+    pub const ALL: [FileFormat; 24] = [
         FileFormat::Bands,
         FileFormat::Castep,
         FileFormat::Cell,
@@ -58,6 +59,7 @@ impl FileFormat {
         FileFormat::ChdiffFmt,
         FileFormat::CstEsp,
         FileFormat::EpmeBin,
+        FileFormat::PdosBin,
     ];
 
     /// The file extension, without the leading dot.
@@ -86,12 +88,16 @@ impl FileFormat {
             FileFormat::ChdiffFmt => "chdiff_fmt",
             FileFormat::CstEsp => "cst_esp",
             FileFormat::EpmeBin => "epme_bin",
+            FileFormat::PdosBin => "pdos_bin",
         }
     }
 
     /// Whether the format is a Fortran unformatted binary file.
     pub const fn is_binary(self) -> bool {
-        matches!(self, FileFormat::CstEsp | FileFormat::EpmeBin)
+        matches!(
+            self,
+            FileFormat::CstEsp | FileFormat::EpmeBin | FileFormat::PdosBin
+        )
     }
 
     /// Look a format up from a bare extension (case-insensitive, no dot).
@@ -141,6 +147,10 @@ mod tests {
         assert_eq!(
             FileFormat::from_filename("x.epme_bin"),
             Some(FileFormat::EpmeBin)
+        );
+        assert_eq!(
+            FileFormat::from_filename("x.pdos_bin"),
+            Some(FileFormat::PdosBin)
         );
         assert_eq!(
             FileFormat::from_filename("x.xrd_sf"),

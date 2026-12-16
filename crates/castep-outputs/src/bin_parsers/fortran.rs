@@ -283,7 +283,8 @@ impl<'a> FortranReader<'a> {
         std::mem::take(&mut self.warnings)
     }
 
-    fn expect_record(&mut self, what: &str) -> Result<&'a [u8], ParseError> {
+    /// Next record body; end of input is a [`ParseError::UnexpectedEof`].
+    pub fn expect_record(&mut self, what: &str) -> Result<&'a [u8], ParseError> {
         match self.next_record()? {
             Some(rec) => Ok(rec),
             None => Err(ParseError::UnexpectedEof {

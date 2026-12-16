@@ -214,3 +214,38 @@ fn overflow_field_is_skipped_with_warning() {
     assert!(!out.warnings.is_empty());
     assert!(parse_md_geom_reader(text.as_bytes(), &strict()).is_err());
 }
+
+#[test]
+fn geom_convergence_flags_c_tag() {
+    let text = "\
+ BEGIN header
+ END header
+
+       0 F F F F                                                      <-- c
+  -1.0000000000000000E+01  -1.0000000000000000E+01                    <-- E
+   1.0000000000000000E+01   0.0000000000000000E+00   0.0000000000000000E+00 <-- h
+   0.0000000000000000E+00   1.0000000000000000E+01   0.0000000000000000E+00 <-- h
+   0.0000000000000000E+00   0.0000000000000000E+00   1.0000000000000000E+01 <-- h
+ Si         1   0.0000000000000000E+00   0.0000000000000000E+00   0.0000000000000000E+00 <-- R
+ Si         1   1.0000000000000000E-02   0.0000000000000000E+00   0.0000000000000000E+00 <-- F
+
+       1 T T F T                                                      <-- c
+  -1.0100000000000000E+01  -1.0100000000000000E+01                    <-- E
+   1.0000000000000000E+01   0.0000000000000000E+00   0.0000000000000000E+00 <-- h
+   0.0000000000000000E+00   1.0000000000000000E+01   0.0000000000000000E+00 <-- h
+   0.0000000000000000E+00   0.0000000000000000E+00   1.0000000000000000E+01 <-- h
+ Si         1   1.0000000000000000E-02   0.0000000000000000E+00   0.0000000000000000E+00 <-- R
+ Si         1   0.0000000000000000E+00   0.0000000000000000E+00   0.0000000000000000E+00 <-- F
+
+";
+    let out = parse_md_geom_bytes(text.as_bytes(), &strict()).unwrap();
+    assert!(out.warnings.is_empty(), "{:?}", out.warnings);
+    assert_eq!(out.data.len(), 2);
+    assert_eq!(out.data[0].time, Some(0.0));
+    assert_eq!(
+        out.data[0].converged,
+        Some(vec![false, false, false, false])
+    );
+    assert_eq!(out.data[1].time, Some(1.0));
+    assert_eq!(out.data[1].converged, Some(vec![true, true, false, true]));
+}

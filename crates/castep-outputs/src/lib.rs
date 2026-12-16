@@ -27,6 +27,7 @@ use serde::{Deserialize, Serialize};
 
 use bin_parsers::cst_esp::{parse_cst_esp_bytes, CstEspData};
 use bin_parsers::epme_bin::{parse_epme_bin_bytes, EpmeBinData};
+use bin_parsers::pdos_bin::{parse_pdos_bin_bytes, PdosBinData};
 use parsers::bands::{parse_bands_bytes, BandsData};
 use parsers::castep::{parse_castep_bytes, CastepRun};
 use parsers::cell_param::{parse_cell_bytes, parse_param_bytes, CellData, ParamData};
@@ -75,6 +76,7 @@ pub enum ParsedFile {
     ChdiffFmt(GridData),
     CstEsp(CstEspData),
     EpmeBin(EpmeBinData),
+    PdosBin(PdosBinData),
 }
 
 impl ParsedFile {
@@ -85,6 +87,14 @@ impl ParsedFile {
             | ParsedFile::PotFmt(g)
             | ParsedFile::ElfFmt(g)
             | ParsedFile::ChdiffFmt(g) => Some(g),
+            _ => None,
+        }
+    }
+
+    /// The orbital projection payload, for `.pdos_bin`.
+    pub fn pdos_bin_mut(&mut self) -> Option<&mut PdosBinData> {
+        match self {
+            ParsedFile::PdosBin(p) => Some(p),
             _ => None,
         }
     }
@@ -131,5 +141,6 @@ pub fn parse_format_bytes(
         FileFormat::ChdiffFmt => parse_chdiff_fmt_bytes(input, options)?.map(ParsedFile::ChdiffFmt),
         FileFormat::CstEsp => parse_cst_esp_bytes(input, options)?.map(ParsedFile::CstEsp),
         FileFormat::EpmeBin => parse_epme_bin_bytes(input, options)?.map(ParsedFile::EpmeBin),
+        FileFormat::PdosBin => parse_pdos_bin_bytes(input, options)?.map(ParsedFile::PdosBin),
     })
 }

@@ -1,0 +1,10 @@
+task : spectral                ! The TASK keyword instructs CASTEP what to do
+spectral_task : bandstructure  ! Either BANDSTRUCTURE, DOS, OPTICS, CORELOSS or ALL
+xc_functional : pbe            ! Which exchange-correlation functional to use.
+cutoff_energy :  600 eV        ! Choose 900 eV energy cutoff for the plane wave basis set
+opt_strategy  :  speed         ! Choose algorithms for best speed at expense of memory.
+num_dump_cycles :  0           ! Don't write unwanted ".wvfn" files.
+fix_occupancy : false          ! Fix the occupancy of the bands.
+nextra_bands : 14              ! Number of extra bands to calculate - helps with convergence.
+spin_polarized : true          ! Perform a spin-polarized calculation.
+pdos_calculate_weights : true

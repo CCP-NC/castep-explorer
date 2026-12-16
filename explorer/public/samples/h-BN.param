@@ -1,0 +1,13 @@
+task: phonon
+phonon_method: FINITEDISPLACEMENT
+
+xc_functional: LDA
+
+opt_strategy: speed
+num_farms: 2
+
+phonon_sum_rule      : true
+PHONON_CALC_LO_TO_SPLITTING : false
+
+phonon_write_dynamical: true
+phonon_write_force_constants : true

@@ -80,6 +80,31 @@ fn positions_abs_carry_units_and_frac_do_not() {
 }
 
 #[test]
+fn tagged_species_and_flag_keywords_parse_cleanly() {
+    let src = "\
+SYMMETRY_GENERATE
+SNAP_TO_SYMMETRY
+%block positions_frac
+H:Mu 0.951414173623235 0.187043045561174 0.576787383098956
+Fe:1 0.0 0.0 0.0
+%endblock positions_frac
+";
+    let out = parse_cell_str(src, &strict()).unwrap();
+    let frac = out.data.positions_frac.expect("positions_frac");
+    assert_eq!(frac.len(), 2);
+    assert_eq!(frac[0].species, "H:Mu");
+    assert_eq!(frac[1].species, "Fe:1");
+    assert_eq!(
+        out.data.params.get("symmetry_generate"),
+        Some(&castep_outputs::parsers::cell_param::ParamValue::Bool(true))
+    );
+    assert_eq!(
+        out.data.params.get("snap_to_symmetry"),
+        Some(&castep_outputs::parsers::cell_param::ParamValue::Bool(true))
+    );
+}
+
+#[test]
 fn overflow_field_is_a_warning_not_nan() {
     let src = "%block positions_frac\nMn ********* 0.2 0.3\n%endblock\n";
     let out = parse_cell_str(src, &ParseOptions::default()).unwrap();

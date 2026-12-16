@@ -409,8 +409,18 @@ fn parse_document<R: BufRead>(r: &mut LineReader<R>, kind: Kind) -> Result<CellD
                 }
                 None => r.warn(format!("could not parse value of '{key}'")),
             }
-        } else if !code.trim().is_empty() {
-            r.warn(format!("unrecognised line: {}", code.trim()));
+        } else {
+            let trimmed = code.trim();
+            if !trimmed.is_empty() {
+                if trimmed.chars().next().is_some_and(|c| c.is_ascii_alphabetic())
+                    && trimmed.chars().all(is_ident)
+                {
+                    data.params
+                        .insert(normalise_key(trimmed), ParamValue::Bool(true));
+                } else {
+                    r.warn(format!("unrecognised line: {trimmed}"));
+                }
+            }
         }
     }
     Ok(data)
@@ -516,9 +526,18 @@ fn single_token(s: &str) -> bool {
 }
 
 fn is_species(tok: &str) -> bool {
-    let mut cs = tok.chars();
+    let (base, tag) = match tok.split_once(':') {
+        Some((b, t)) => (b, Some(t)),
+        None => (tok, None),
+    };
+    if let Some(t) = tag {
+        if t.is_empty() || !t.chars().all(|c| c.is_ascii_graphic()) {
+            return false;
+        }
+    }
+    let mut cs = base.chars();
     matches!(cs.next(), Some(c) if c.is_ascii_uppercase())
-        && tok.len() <= 3
+        && base.len() <= 3
         && cs.all(|c| c.is_ascii_lowercase())
 }
 

@@ -98,6 +98,51 @@ function castepRuns(entry: ParsedFileEntry): CastepRun[] {
   return Array.isArray(entry.parsed) ? (entry.parsed as CastepRun[]) : [];
 }
 
+function shouldShowBandsTab(group: SeedGroup): boolean {
+  const bandsFiles = group.files.filter((f) => f.format === 'bands');
+  if (bandsFiles.length === 0) return false;
+
+  // Explicit band-structure / DOS signals.
+  if (group.files.some((f) => f.format === 'pdos_bin')) return true;
+  if (bandsFiles.some((f) => /[-_]dos\.bands$/i.test(f.filename))) return true;
+
+  for (const f of group.files) {
+    if (f.format === 'param' && f.parsed && typeof f.parsed === 'object') {
+      const task = String((f.parsed as Record<string, unknown>).task ?? '');
+      if (/band\s*structure|spectral/i.test(task)) return true;
+    }
+    if (f.format === 'cell' && f.rawBuffer) {
+      const text = new TextDecoder().decode(f.rawBuffer);
+      if (/%block\s+(?:bs|spectral)_kpoints?_(?:path|list)/i.test(text)) return true;
+    }
+    if (f.format === 'castep') {
+      for (const run of castepRuns(f)) {
+        const gen = (run as unknown as { options?: { general?: Record<string, unknown> } }).options?.general;
+        const calc = String(gen?.['type of calculation'] ?? '');
+        if (/band\s*structure|spectral/i.test(calc)) return true;
+      }
+    }
+  }
+
+  // Standalone .bands (user explicitly dropped it without another primary output).
+  const hasOtherPrimary = group.files.some(
+    (f) => f.format === 'geom' || f.format === 'md' || f.format === 'phonon' || f.format === 'phonon_dos' || f.format === 'castep',
+  );
+  if (!hasOtherPrimary) return true;
+
+  // Hide incidental .bands written by geom-opt / MD / phonon runs.
+  const isNonSpectralTask = group.files.some(
+    (f) => f.format === 'geom' || f.format === 'md' || f.format === 'phonon' || f.format === 'phonon_dos',
+  );
+  if (isNonSpectralTask) return false;
+
+  // Fallback: show if a .bands file has enough k-points to be a band path or DOS grid.
+  return bandsFiles.some((f) => {
+    const kpts = (f.parsed as { bands?: unknown[] } | undefined)?.bands;
+    return Array.isArray(kpts) && kpts.length >= 10;
+  });
+}
+
 export function availableTabsForSeed(group: SeedGroup): ViewTab[] {
   const tabs = new Set<ViewTab>();
   for (const file of group.files) {
@@ -105,7 +150,6 @@ export function availableTabsForSeed(group: SeedGroup): ViewTab[] {
     if (format === 'geom') tabs.add('geom_opt');
     if (format === 'md') tabs.add('md');
     if (format === 'phonon' || format === 'phonon_dos') tabs.add('phonon');
-    if (format === 'bands') tabs.add('bands');
     if (format.endsWith('_fmt')) tabs.add('volumetric');
     if (format === 'cell') tabs.add('structure');
     if (format === 'castep') {
@@ -115,6 +159,7 @@ export function availableTabsForSeed(group: SeedGroup): ViewTab[] {
       tabs.add('structure');
     }
   }
+  if (shouldShowBandsTab(group)) tabs.add('bands');
   tabs.add('inspector');
   return TAB_ORDER.filter((tab) => tabs.has(tab));
 }

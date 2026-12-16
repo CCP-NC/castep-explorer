@@ -45,10 +45,28 @@ export const SAMPLE_BUNDLES: SampleBundle[] = [
     files: ['graphite.bands', 'graphite.den_fmt', 'graphite.cell', 'graphite.castep'],
   },
   {
-    id: 'hbn-phonon',
-    label: 'h-BN Γ-point phonons',
-    description: 'IR intensities and 3D mode eigenvectors',
-    files: ['h-BN.phonon', 'h-BN.cell', 'h-BN.param', 'h-BN.castep'],
+    id: 'mgo-phonon',
+    label: 'MgO phonons & IR',
+    description: 'Polar insulator phonon dispersion (287 q-points), IR intensities and 3D modes',
+    files: ['MgO.phonon', 'MgO.cell', 'MgO.param', 'MgO.efield'],
+  },
+  {
+    id: 'diamond-phonon',
+    label: 'Diamond phonons',
+    description: 'Phonon dispersion (338 q-points) and 3D mode eigenvectors',
+    files: ['Diamond.phonon', 'Diamond.cell', 'Diamond.param'],
+  },
+  {
+    id: 'si-phonon',
+    label: 'Si phonons',
+    description: 'Silicon phonon dispersion (222 q-points) and 3D mode eigenvectors',
+    files: ['Si.phonon', 'Si.cell', 'Si.param'],
+  },
+  {
+    id: 'al-phonon',
+    label: 'Al phonons',
+    description: 'FCC metal acoustic phonon dispersion (297 q-points) and 3D modes',
+    files: ['Al.phonon', 'Al.cell', 'Al.param'],
   },
   {
     id: 'test-phonon',

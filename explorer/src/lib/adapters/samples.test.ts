@@ -66,19 +66,29 @@ describe('real CASTEP sample parsing & MatterViz adapters', () => {
     expect(vol.grid.values.length).toBe(10125)
   })
 
-  it('adapts real h-BN Γ-point phonon with IR intensities and 3D eigenvectors', () => {
-    const out = loadSample('h-BN.phonon')
-    expect(out.warnings).toHaveLength(0)
-    const ph = phononDataToMatterviz(out.data.data as any)
-    expect(ph.summary.nAtoms).toBe(2)
-    expect(ph.summary.nBranches).toBe(6)
-    expect(ph.summary.nQpoints).toBe(1)
-    expect(ph.summary.hasEigenvectors).toBe(true)
-    expect(ph.summary.hasIr).toBe(true)
-    expect(ph.modeData?.qpoints.length).toBe(1)
-    expect(ph.structure?.sites.length).toBe(2)
-    expect(ph.spectrum).not.toBeNull()
-    expect(ph.spectrum?.modes.length).toBe(6)
+  it('adapts MgO, Diamond, Si and Al phonon dispersions with 0 warnings', () => {
+    for (const [name, ions, branches] of [
+      ['MgO', 2, 6],
+      ['Diamond', 2, 6],
+      ['Si', 2, 6],
+      ['Al', 1, 3],
+    ] as const) {
+      const out = loadSample(`${name}.phonon`)
+      expect(out.warnings).toHaveLength(0)
+      const cellText = fs.readFileSync(path.join(SAMPLES, `${name}.cell`), 'utf8')
+      const labels = extractKpointLabelsFromCellText(cellText, true)
+      const ph = phononDataToMatterviz(out.data.data as any, undefined, labels)
+      expect(ph.summary.nAtoms).toBe(ions)
+      expect(ph.summary.nBranches).toBe(branches)
+      expect(ph.summary.nQpoints).toBeGreaterThan(200)
+      expect(ph.summary.hasEigenvectors).toBe(true)
+      expect(ph.structure?.sites.length).toBe(ions)
+      expect(ph.bandStructure?.branches.length).toBeGreaterThan(0)
+      if (name === 'MgO') {
+        expect(ph.summary.hasIr).toBe(true)
+        expect(ph.spectrum?.modes.length).toBe(6)
+      }
+    }
   })
 
   it('adapts test.phonon + test.phonon_dos dispersion & DOS', () => {
